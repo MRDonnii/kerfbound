@@ -7,6 +7,8 @@ let toolsView = null;
 let toolsPending = false;
 let cameraShowing = false;
 let exportingLaser = false;
+let preparingLaser = false;
+let preparedLaser = null;
 let frameStatus = { active: false, stopping: false };
 let framePending = false;
 let powerTestPending = false;
@@ -202,7 +204,9 @@ $('laser-camera').addEventListener('error', () => {
 });
 
 function updateLaserExport() {
-  $('laser-export-button').disabled = machineMode !== 'laser' || !plan || !laserView?.profile || exportingLaser;
+  const ready = machineMode === 'laser' && plan && laserView?.profile;
+  $('laser-export-button').disabled = !ready || exportingLaser;
+  $('laser-prepare').disabled = !ready || preparingLaser;
 }
 function syncLaserOperation() {
   $('laser-interval-label').hidden = $('laser-operation').value !== 'fill';
@@ -215,24 +219,105 @@ $('laser-export').addEventListener('submit', async event => {
   updateLaserExport();
   try {
     const result = await laserProgram();
-    const url = URL.createObjectURL(new Blob([result.gcode], { type: 'text/plain' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'Kerfbound-M81.gcode';
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadLaserProgram(result.gcode);
     feedback('G-kodefilen er klar med ' + result.paths + ' baner.');
   } catch (error) { feedback(error.message, true); }
   finally { exportingLaser = false; updateLaserExport(); }
 });
 
+function downloadLaserProgram(gcode) {
+  const url = URL.createObjectURL(new Blob([gcode], { type: 'text/plain' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'Kerfbound-M81.gcode';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function showHandoffFeedback(message = '') {
+  const display = $('laser-handoff-feedback');
+  display.textContent = message;
+  display.hidden = !message;
+}
+
+function renderHandoff() {
+  const view = activeWorkspaceView;
+  $('laser-handoff').hidden = machineMode !== 'laser' || !['machine', 'jobs'].includes(view);
+  $('laser-handoff-controls').hidden = view === 'machine';
+  $('laser-handoff-clear').hidden = !preparedLaser;
+  $('laser-handoff-note').hidden = !preparedLaser;
+  $('laser-handoff-simulate').disabled = !preparedLaser;
+  $('laser-handoff-download').disabled = !preparedLaser;
+  $('laser-handoff-summary').textContent = preparedLaser
+    ? preparedLaser.layers + (preparedLaser.layers === 1 ? ' operation · ' : ' operationer · ') +
+      preparedLaser.paths + (preparedLaser.paths === 1 ? ' bane · ' : ' baner · ') +
+      shown(preparedLaser.max[0] - preparedLaser.min[0]) + ' × ' + shown(preparedLaser.max[1] - preparedLaser.min[1]) + ' mm'
+    : 'Klargør et job fra arbejdsfladen for at se eller hente det her.';
+}
+
+$('laser-prepare').addEventListener('click', async () => {
+  if ($('laser-prepare').disabled) return;
+  preparingLaser = true;
+  updateLaserExport();
+  try {
+    const layers = laserJobLayers();
+    const result = await api('/api/laser/export-layers', { layers });
+    preparedLaser = {
+      ...result, layers: layers.length,
+      ...laserBounds(laserMoves(result.gcode)),
+    };
+    if (machineMode === 'laser') workspaceView('machine');
+    showHandoffFeedback('');
+  } catch (error) {
+    feedback(error.message, true);
+    $('feedback').scrollIntoView({ block: 'nearest' });
+  } finally {
+    preparingLaser = false;
+    updateLaserExport();
+  }
+});
+$('laser-handoff-download').addEventListener('click', () => {
+  if (preparedLaser) downloadLaserProgram(preparedLaser.gcode);
+});
+$('laser-handoff-simulate').addEventListener('click', () => {
+  if (!preparedLaser) return;
+  try { showSimulation(laserMoves(preparedLaser.gcode)); }
+  catch (error) { showHandoffFeedback(error.message); }
+});
+
+$('laser-handoff-design').addEventListener('click', () => workspaceView('design'));
+$('laser-handoff-controls').addEventListener('click', () => workspaceView('machine'));
+$('laser-handoff-clear').addEventListener('click', () => {
+  preparedLaser = null;
+  showHandoffFeedback('');
+  renderHandoff();
+  updateFrame();
+});
+
+function laserBounds(moves) {
+  const min = [Infinity, Infinity], max = [-Infinity, -Infinity];
+  for (const { to } of moves) {
+    for (const axis of [0, 1]) {
+      min[axis] = Math.min(min[axis], to[axis]);
+      max[axis] = Math.max(max[axis], to[axis]);
+    }
+  }
+  return { min, max };
+}
+
+function testDesignFromHandoff(dry) {
+  const { min, max } = preparedLaser;
+  const points = dry ? laserMoves(preparedLaser.gcode).map(move => move.to) : [min, max];
+  return { paths: [points.length === 1 ? [[0, 0], ...points] : points], width: max[0], height: max[1] };
+}
+
 function updateFrame() {
   const available = machineMode === 'laser' && laserView?.homed && laserView?.position?.state === 'Idle' &&
     !laserPending && !framePending && !frameStatus.active;
   $('laser-power-test').disabled = !available;
-  $('laser-frame').disabled = !available || !plan;
+  $('laser-frame').disabled = !available || !(plan || preparedLaser);
   $('laser-dry').disabled = $('laser-frame').disabled;
   $('laser-frame-stop').hidden = !(frameStatus.active || framePending);
   $('laser-frame-stop').disabled = !frameStatus.active || frameStatus.stopping;
@@ -256,7 +341,8 @@ function confirmLaserTest(dry) {
   const dialog = $('laser-frame-dialog');
   $('laser-test-title').textContent = dry ? 'Start laserens tørtest' : 'Start laserens rammetest';
   $('laser-test-description').textContent = 'Hovedets aktuelle position bruges som testens nulpunkt. ' +
-    (dry ? 'Hovedet følger designets baner' : 'Hovedet følger designets ydermål') +
+    (dry ? 'Hovedet følger banerne' : 'Hovedet følger ydermålene') +
+    (preparedLaser ? ' fra det klargjorte job' : ' fra arbejdsfladen') +
     ' med laserudgangen på nul og vender tilbage til start.';
   dialog.returnValue = 'cancel';
   dialog.showModal();
@@ -264,8 +350,14 @@ function confirmLaserTest(dry) {
 $('laser-frame').addEventListener('click', () => confirmLaserTest(false));
 $('laser-dry').addEventListener('click', () => confirmLaserTest(true));
 $('laser-frame-dialog').addEventListener('close', async event => {
-  if (event.currentTarget.returnValue !== 'start' || !design || !plan || $('laser-frame').disabled) return;
-  await runPhysicalLaserTest('/api/laser/frame', { ...design, dry: dryTest });
+  if (event.currentTarget.returnValue !== 'start' || $('laser-frame').disabled) return;
+  const target = preparedLaser ? testDesignFromHandoff(dryTest) : design;
+  if (!target) return;
+  if (dryTest && target.paths.reduce((count, path) => count + path.length, 0) > 2000) {
+    $('laser-feedback').textContent = 'Tørtesten kan håndtere op til 2.000 punkter. Vælg Vis kørslen for at simulere hele jobbet.';
+    return;
+  }
+  await runPhysicalLaserTest('/api/laser/frame', { ...target, dry: dryTest });
 });
 
 const powerTestDialog = $('laser-power-dialog');
@@ -562,8 +654,11 @@ document.addEventListener('keydown', event => {
 function workspaceView(view) {
   closeMenus();
   mobileNavigation(false);
+  if (activeWorkspaceView !== view) window.scrollTo({ top: 0, behavior: 'instant' });
   activeWorkspaceView = view;
-  $('workspace-title').textContent = { design: 'Arbejdsflade', machine: 'Maskinstyring', jobs: 'Jobkø', setup: 'Opsætning' }[view];
+  $('workspace-title').textContent = {
+    design: 'Arbejdsflade', machine: 'Maskinstyring', jobs: machineMode === 'laser' ? 'Klargjort job' : 'Jobkø', setup: 'Opsætning',
+  }[view];
   for (const button of document.querySelectorAll('.menu-bar [data-view]')) {
     if (button.dataset.view === view) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
@@ -571,7 +666,9 @@ function workspaceView(view) {
   $('setup-panel').hidden = view !== 'setup';
   $('workspace').hidden = view !== 'design';
   $('jobs').hidden = machineMode !== 'vinyl' || !['design', 'jobs', 'machine'].includes(view);
-  laserPanel.hidden = machineMode !== 'laser' || !['machine','jobs'].includes(view);
+  laserPanel.hidden = machineMode !== 'laser' || view !== 'machine';
+  renderHandoff();
+  updateFrame();
   if (laserPanel.hidden) {
     autoOpenCamera = false;
     if (cameraShowing) showCamera(false);
@@ -650,9 +747,9 @@ syncSetupFields();
 $('setup-remove-camera').addEventListener('change', event => { $('setup-camera').disabled = event.target.checked; });
 $('camera-setup-form').addEventListener('reset', () => { $('setup-camera').disabled = false; });
 
-function laserProgram() {
+function laserJobLayers() {
   if (!elements.some(item => Array.isArray(item.laser))) {
-    return api('/api/laser/export-layers', { layers: [{ ...currentLaserSettings(), design }] });
+    return [{ ...currentLaserSettings(), design }];
   }
   const layers = jobOperations().filter(({operation}) => operation.output !== false).map(({item, operation}) => {
     const outlines = geometry(item);
@@ -662,7 +759,11 @@ function laserProgram() {
     };
   });
   if (!layers.length) throw new Error('Vælg mindst én operation under Med i fil.');
-  return api('/api/laser/export-layers', { layers });
+  return layers;
+}
+
+function laserProgram() {
+  return api('/api/laser/export-layers', { layers: laserJobLayers() });
 }
 
 function drawingContext(canvas, bounds) {
@@ -789,6 +890,21 @@ function simulateTick(now) {
   } else animationId = requestAnimationFrame(simulateTick);
 }
 
+function showSimulation(moves) {
+  if (!moves.length) throw new Error('Jobbet har ingen bane at vise.');
+  let length = 0;
+  let bounds = [1, 1];
+  for (const move of moves) {
+    move.start = length;
+    length += Math.hypot(move.to[0] - move.from[0], move.to[1] - move.from[1]) / move.speed;
+    move.end = length;
+    bounds = bounds.map((value, axis) => Math.max(value, move.to[axis] * 1.05));
+  }
+  simulation = { moves, length, bounds, cursor: 0, playing: false, playTime: Math.min(22, Math.max(4, length)) };
+  $('simulation-play').textContent = 'Afspil';
+  $('simulation-dialog').showModal();
+  paintSimulation();
+}
 $('simulate-job').addEventListener('click', async () => {
   if (!plan) return;
   const button = $('simulate-job');
@@ -796,19 +912,7 @@ $('simulate-job').addEventListener('click', async () => {
   try {
     const current = plan;
     const moves = machineMode === 'laser' ? laserMoves((await laserProgram()).gcode) : vinylMoves(current);
-    if (!moves.length) throw new Error('Jobbet har ingen bane at vise.');
-    let length = 0;
-    let bounds = [1, 1];
-    for (const move of moves) {
-      move.start = length;
-      length += Math.hypot(move.to[0] - move.from[0], move.to[1] - move.from[1]) / move.speed;
-      move.end = length;
-      bounds = bounds.map((value, axis) => Math.max(value, move.to[axis] * 1.05));
-    }
-    simulation = { moves, length, bounds, cursor: 0, playing: false, playTime: Math.min(22, Math.max(4, length)) };
-    $('simulation-play').textContent = 'Afspil';
-    $('simulation-dialog').showModal();
-    paintSimulation();
+    showSimulation(moves);
   } catch (error) { feedback(error.message, true); }
   finally { button.disabled = !plan; }
 });
