@@ -14,27 +14,56 @@
   <header class="top">
     <div class="top-inner">
       <a class="brand" href="/" aria-label="Kerfbound forside"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect x="1" y="1" width="62" height="62" rx="15" class="mark-tile"/><path d="M19 48V16m26 1L19 37m13-10 15 21" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="19" cy="48" r="4.7"/><circle cx="45" cy="17" r="4.7"/><circle cx="47" cy="48" r="4.7"/></svg><strong>Kerfbound</strong></a>
-      <div class="top-tools"><label class="theme-label"><span>Visning</span><select id="theme" aria-label="Lys eller mørk visning"><option value="auto">Auto</option><option value="light">Lys</option><option value="dark">Mørk</option></select></label><label class="theme-label"><span>Tema</span><select id="palette" aria-label="Farvetema"><option value="forest">Skov</option><option value="ocean">Havblå</option><option value="graphite">Grafit</option><option value="copper">Kobber</option><option value="violet">Lilla</option></select></label><span class="connection" id="connection"><i></i><span>Forhåndsvisning</span></span></div>
-    </div>
+      <div class="top-status"><span class="connection" id="connection"><i></i><span>Forhåndsvisning</span></span></div></div>
+    <nav class="menu-bar" aria-label="Programmenu">
+      <details><summary>Fil</summary><div class="menu-items">
+        <label class="project-open">Åbn projekt…<input id="project-file" type="file" accept=".kerfbound,application/json"></label>
+        <button id="save-project" type="button" disabled>Gem projekt…</button>
+        <button type="button" data-import-menu>Importér tegning…</button>
+      </div></details>
+      <details><summary>Redigér</summary><div class="menu-items">
+        <button type="button" data-tool="undo">Fortryd</button><button type="button" data-tool="redo">Gentag</button><button type="button" data-tool="duplicate">Duplikér element</button><button type="button" data-tool="remove-element">Fjern element</button>
+      </div></details>
+      <details><summary>Vis</summary><div class="menu-items">
+        <button type="button" data-view="design">Arbejdsflade</button><button type="button" data-view="machine">Maskinstyring</button><button type="button" data-view="jobs" class="vinyl-only">Jobkø</button>
+      </div></details>
+      <button type="button" data-view="setup">Opsætning</button>
+    </nav>
   </header>
   <main>
     <div class="page-title">
       <h1>Skæreværksted</h1>
-      <div class="project-actions">
-        <label class="secondary project-open">Åbn projekt<input id="project-file" type="file" accept=".kerfbound,application/json"></label>
-        <button id="save-project" type="button" class="secondary" disabled>Gem projekt</button>
-        <a href="#jobs" class="job-link vinyl-only">Jobkø <span aria-hidden="true">↓</span></a>
-      </div>
     </div>
-    <details class="update-box"><summary>Softwareopdatering</summary>
-      <span id="update-version"></span>
-      <button id="update-check" type="button" class="secondary">Søg efter opdatering</button>
-      <button id="update-install" type="button" class="primary" hidden>Installér opdatering</button>
-      <p id="update-message" aria-live="polite"></p>
-    </details>
+    <section class="panel setup-panel" id="setup-panel" hidden>
+      <div class="panel-head"><h2>Opsætning</h2></div>
+      <div class="setup-body">
+        <section><h3>Udseende</h3><div class="theme-settings"><label class="theme-label"><span>Visning</span><select id="theme" aria-label="Lys eller mørk visning"><option value="auto">Auto</option><option value="light">Lys</option><option value="dark">Mørk</option></select></label><label class="theme-label"><span>Tema</span><select id="palette" aria-label="Farvetema"><option value="forest">Skov</option><option value="ocean">Havblå</option><option value="graphite">Grafit</option><option value="copper">Kobber</option><option value="violet">Lilla</option></select></label></div></section>
+        <section><h3>Softwareopdatering</h3><span id="update-version"></span>
+          <button id="update-check" type="button" class="secondary">Søg efter opdatering</button>
+          <button id="update-install" type="button" class="primary" hidden>Installér opdatering</button>
+          <p id="update-message" aria-live="polite"></p>
+        </section>
+        <form id="setup-form">
+          <h3>Lasertilbehør</h3>
+          <p>Indstillingerne gemmes på Pi’en. Tomme adressefelter bevarer de gemte forbindelser.</p>
+          <div class="setup-grid">
+            <fieldset><legend>Udsugning</legend><label>Forbindelse<select id="setup-exhaust-via"><option value="">Behold</option><option value="shelly">Shelly · lokal IP</option><option value="home_assistant">Home Assistant</option><option value="remove">Frakobl</option></select></label><label>IP-adresse eller HA-adresse<input id="setup-exhaust-url" type="text"></label><label>Shelly-kanal<input id="setup-exhaust-channel" type="number" min="0" max="15" value="0"></label><label>HA-entitet<input id="setup-exhaust-entity" type="text" placeholder="switch.udsugning"></label></fieldset>
+            <fieldset><legend>Air assist</legend><label>Forbindelse<select id="setup-air-via"><option value="">Behold</option><option value="shelly">Shelly · lokal IP</option><option value="home_assistant">Home Assistant</option><option value="remove">Frakobl</option></select></label><label>IP-adresse eller HA-adresse<input id="setup-air-url" type="text"></label><label>Shelly-kanal<input id="setup-air-channel" type="number" min="0" max="15" value="0"></label><label>HA-entitet<input id="setup-air-entity" type="text" placeholder="switch.air_assist"></label></fieldset>
+          </div>
+          <label>Home Assistant-token<input id="setup-token" type="password" autocomplete="off"></label>
+          <label>UniFi-kameraets RTSP/RTSPS-adresse<input id="setup-camera" type="password" autocomplete="off"></label>
+          <label class="check"><input id="setup-remove-camera" type="checkbox"> Frakobl kamera</label>
+          <label>Opsætningsnøgle<input id="setup-key" type="password" autocomplete="off" required></label>
+          <button type="submit" class="primary">Gem opsætning</button><p id="setup-status" aria-live="polite"></p>
+        </form>
+      </div>
+    </section>
     <nav class="machine-tabs" aria-label="Vælg maskine">
       <button id="mode-vinyl" class="secondary" type="button" aria-pressed="true">Vinylskæring</button>
       <button id="mode-laser" class="secondary" type="button" aria-pressed="false">Laserskæring</button>
+      <span class="view-divider"></span>
+      <button type="button" class="secondary" data-view="design">Arbejdsflade</button>
+      <button type="button" class="secondary laser-only" data-view="machine">Maskinstyring</button>
     </nav>
     <section class="panel laser-panel" id="laser-panel" aria-labelledby="laser-heading" hidden>
       <div class="panel-head"><h2 id="laser-heading">M81 · Laserstyring</h2><output id="laser-status">–</output></div>
@@ -79,7 +108,7 @@
         </section>
       </div>
     </section>
-    <div class="workspace">
+    <div class="workspace" id="workspace">
       <section class="panel stage" aria-labelledby="preview-title">
         <div class="panel-head"><h2 id="preview-title">Forhåndsvisning</h2><output id="dimensions">–</output></div>
         <div class="tools" aria-label="Værktøjer til arbejdsfladen">

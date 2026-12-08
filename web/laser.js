@@ -377,3 +377,59 @@ $('laser-clear-layer').addEventListener('click', () => {
   storeDraft();
   renderLayers();
 });
+
+const menus = [...document.querySelectorAll('.menu-bar details')];
+function closeMenus(except) { for (const menu of menus) if (menu !== except) menu.open = false; }
+for (const menu of menus) menu.addEventListener('toggle', () => { if (menu.open) closeMenus(menu); });
+document.addEventListener('click', event => { if (!event.target.closest('.menu-bar')) closeMenus(); });
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') {
+    const open = menus.find(menu => menu.open);
+    closeMenus();
+    open?.querySelector('summary').focus();
+  }
+});
+function workspaceView(view) {
+  closeMenus();
+  $('setup-panel').hidden = view !== 'setup';
+  $('workspace').hidden = view === 'setup' || (view === 'machine' && machineMode === 'laser');
+  if (view === 'machine' && machineMode === 'vinyl') view = 'jobs';
+  laserPanel.hidden = machineMode !== 'laser' || view !== 'machine';
+  if (laserPanel.hidden && cameraShowing) showCamera(false);
+  if (view === 'jobs' && machineMode === 'vinyl') $('jobs').scrollIntoView();
+  if (view === 'design') draw();
+}
+for (const button of document.querySelectorAll('[data-view]')) button.addEventListener('click', () => workspaceView(button.dataset.view));
+for (const button of document.querySelectorAll('[data-tool]')) button.addEventListener('click', () => {
+  $(button.dataset.tool).click();
+  closeMenus();
+});
+document.querySelector('[data-import-menu]').addEventListener('click', () => {
+  workspaceView('design');
+  document.querySelector('[data-tab=file]').click();
+  $('file').click();
+});
+$('project-file').addEventListener('change', () => workspaceView('design'));
+$('save-project').addEventListener('click', () => closeMenus());
+$('mode-vinyl').addEventListener('click', () => workspaceView('design'));
+$('mode-laser').addEventListener('click', () => workspaceView('machine'));
+
+$('setup-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const unit = id => ({
+    via: $('setup-' + id + '-via').value, url: $('setup-' + id + '-url').value.trim(),
+    channel: $('setup-' + id + '-channel').valueAsNumber, entity: $('setup-' + id + '-entity').value.trim(),
+  });
+  const button = event.submitter;
+  button.disabled = true;
+  try {
+    toolsView = await api('/api/laser/setup', {
+      key: $('setup-key').value, token: $('setup-token').value, camera: $('setup-camera').value.trim(),
+      remove_camera: $('setup-remove-camera').checked, air: unit('air'), exhaust: unit('exhaust'),
+    });
+    $('setup-status').textContent = 'Opsætningen er gemt. Åbn Maskinstyring for at læse relæstatus eller vise kameraet.';
+    $('setup-form').reset();
+    renderTools();
+  } catch (failure) { $('setup-status').textContent = failure.message; }
+  finally { $('setup-key').value = ''; button.disabled = false; }
+});

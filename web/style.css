@@ -274,3 +274,29 @@ svg.mark { background: transparent; color: var(--accent-ink); fill: currentColor
 .preset-tools input[type=number] { width: 4rem; }
 #laser-layer-list { margin: .4rem 0; padding-left: 1.3rem; font-size: .79rem; }
 #laser-layer-list:empty { display: none; }
+.top-inner { display:flex; min-height:3.3rem; padding:.35rem 0; }
+.menu-bar { display:flex; gap:.3rem; width:min(100% - 1.4rem,81rem); margin:auto; align-items:center; }
+.menu-bar > details { position:relative; margin:0; padding:0; border:0; }
+.menu-bar > button,.menu-bar summary { border:0; color:inherit; background:none; border-radius:.35rem; padding:.45rem .7rem; font-size:.86rem; font-weight:650; cursor:pointer; }
+.menu-bar summary { list-style:none; }
+.menu-bar summary::-webkit-details-marker { display:none; }
+.menu-bar > button:hover,.menu-bar details[open] summary { background:var(--title-control); }
+.menu-items { position:absolute; z-index:20; top:100%; min-width:12rem; padding:.3rem; border:1px solid var(--line); background:var(--white); color:var(--ink); border-radius:.55rem; box-shadow:0 10px 24px #0003; }
+.menu-items > * { display:block; width:100%; text-align:left; border:0; background:none; padding:.5rem .65rem; border-radius:.3rem; font-size:.83rem; cursor:pointer; white-space:nowrap; }
+.menu-items > :hover { background:var(--soft); }
+.top { position:relative; z-index:5; }
+main { padding-top:1.2rem; }
+.page-title h1 { font-size:clamp(1.45rem,3vw,2.1rem); letter-spacing:-.04em; }
+.setup-panel { margin-bottom:1rem; }
+.setup-body { padding:1rem; }
+.setup-body h3 { margin:.25rem 0 .45rem; }
+.setup-body > section { margin-bottom:1.2rem; }
+.theme-settings { display:flex; flex-wrap:wrap; gap:.6rem; }
+.setup-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; margin:.8rem 0; }
+.setup-grid fieldset { border:1px solid var(--line); border-radius:.55rem; padding:.65rem; }
+.setup-body label { display:block; margin-bottom:.45rem; font-size:.84rem; }
+.setup-body input { width:100%; border:1px solid var(--line); background:var(--white); border-radius:.4rem; padding:.45rem; display:block; }
+.setup-body input[type=checkbox] { width:auto; display:inline; }
+.setup-body form > label { max-width:32rem; }
+@media(max-width:580px){ .setup-grid{grid-template-columns:1fr} }
+.machine-tabs{flex-wrap:wrap}.view-divider{border-left:1px solid var(--line);margin:0 .25rem}

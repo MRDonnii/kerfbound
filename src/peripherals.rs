@@ -4,14 +4,14 @@ use std::io::{self, Write};
 use std::process::{Command, Stdio};
 use std::{thread, time::Duration};
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 pub struct Setup {
     pub exhaust: Option<Relay>,
     pub air: Option<Relay>,
     pub camera_rtsp: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(tag = "via", rename_all = "snake_case")]
 pub enum Relay {
     Shelly {

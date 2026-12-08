@@ -236,6 +236,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/laser/export", post(export_laser_job))
         .route("/api/laser/export-layers", post(export_laser_layers))
         .route("/api/laser/tools", get(tools_status))
+        .route("/api/laser/setup", post(save_laser_setup))
         .route("/api/laser/tools/read", post(tools_read))
         .route("/api/laser/tools/{name}", post(tools_set))
         .route("/api/laser/camera", get(camera))
@@ -678,6 +679,136 @@ impl From<&peripherals::Tools> for ToolsView {
                 .is_some_and(|url| url.starts_with("rtsp://") || url.starts_with("rtsps://")),
         }
     }
+}
+
+#[derive(Deserialize)]
+struct SetupChange {
+    key: String,
+    token: String,
+    camera: String,
+    remove_camera: bool,
+    air: RelayChange,
+    exhaust: RelayChange,
+}
+
+#[derive(Deserialize)]
+struct RelayChange {
+    via: String,
+    url: String,
+    channel: Option<u8>,
+    entity: String,
+}
+
+impl RelayChange {
+    fn apply(self, previous: &mut Option<peripherals::Relay>, token: &str) -> Result<(), ApiError> {
+        match self.via.as_str() {
+            "" => {}
+            "remove" => *previous = None,
+            "shelly" => {
+                let ip: std::net::Ipv4Addr = self
+                    .url
+                    .parse()
+                    .ok()
+                    .filter(std::net::Ipv4Addr::is_private)
+                    .ok_or_else(|| invalid("Angiv Shelly-relæets lokale IPv4-adresse.".into()))?;
+                let channel = self
+                    .channel
+                    .filter(|id| *id <= 15)
+                    .ok_or_else(|| invalid("Ugyldig Shelly-kanal.".into()))?;
+                *previous = Some(peripherals::Relay::Shelly {
+                    url: format!("http://{ip}"),
+                    channel,
+                });
+            }
+            "home_assistant" => {
+                if !(self.url.starts_with("http://") || self.url.starts_with("https://"))
+                    || self.url.contains(char::is_whitespace)
+                    || !self.entity.starts_with("switch.")
+                {
+                    return Err(invalid(
+                        "Angiv Home Assistant-adressen og en switch-entitet.".into(),
+                    ));
+                }
+                let token = if !token.is_empty() {
+                    token.to_owned()
+                } else if let Some(peripherals::Relay::HomeAssistant { token, .. }) = previous {
+                    token.clone()
+                } else {
+                    return Err(invalid("Indtast et Home Assistant-token.".into()));
+                };
+                *previous = Some(peripherals::Relay::HomeAssistant {
+                    url: self.url,
+                    entity: self.entity,
+                    token,
+                });
+            }
+            _ => return Err(invalid("Ukendt relætype.".into())),
+        }
+        Ok(())
+    }
+}
+
+async fn save_laser_setup(
+    State(app): State<App>,
+    Json(change): Json<SetupChange>,
+) -> Result<Json<ToolsView>, ApiError> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let key = env::var("KERFBOUND_SETUP_KEY")
+        .ok()
+        .filter(|key| !key.is_empty())
+        .ok_or_else(|| {
+            error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Opsætningsnøglen er ikke indstillet på Pi’en.",
+            )
+        })?;
+    if change.key != key {
+        return Err(error(StatusCode::FORBIDDEN, "Forkert opsætningsnøgle."));
+    }
+    let mut tools = app
+        .0
+        .tools
+        .try_lock()
+        .map_err(|_| error(StatusCode::CONFLICT, "Tilbehøret er optaget."))?;
+    if app.0.laser_frame.load(Ordering::Acquire) != FRAME_IDLE {
+        return Err(error(
+            StatusCode::CONFLICT,
+            "Vent til rammetesten er færdig.",
+        ));
+    }
+    let mut next = tools.setup.clone();
+    change.air.apply(&mut next.air, &change.token)?;
+    change.exhaust.apply(&mut next.exhaust, &change.token)?;
+    if change.remove_camera {
+        next.camera_rtsp = None;
+    } else if !change.camera.is_empty() {
+        if !(change.camera.starts_with("rtsp://") || change.camera.starts_with("rtsps://"))
+            || change.camera.contains(char::is_whitespace)
+        {
+            return Err(invalid(
+                "Kameraadressen skal begynde med rtsp:// eller rtsps://.".into(),
+            ));
+        }
+        next.camera_rtsp = Some(change.camera);
+    }
+    let temporary = app.0.data.join("laser-tools.tmp");
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temporary)
+        .map_err(storage)?;
+    let saved = (|| {
+        serde_json::to_writer_pretty(&file, &next).map_err(io::Error::other)?;
+        file.sync_all()?;
+        fs::rename(&temporary, app.0.data.join("laser-tools.json"))
+    })();
+    if let Err(failure) = saved {
+        let _ = fs::remove_file(temporary);
+        return Err(storage(failure));
+    }
+    *tools = peripherals::Tools::from_setup(next);
+    Ok(Json(ToolsView::from(&*tools)))
 }
 
 async fn tools_status(State(app): State<App>) -> Result<Json<ToolsView>, ApiError> {
