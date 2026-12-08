@@ -355,6 +355,7 @@ $('laser-preset').addEventListener('change', () => {
   $('laser-preset-name').value = item.name;
   presetFields.forEach((id, index) => { $(id).value = item.values[index]; });
   syncLaserOperation();
+  renderLayers();
 });
 $('laser-save-preset').addEventListener('click', () => {
   const name = $('laser-preset-name').value.trim();
@@ -390,40 +391,129 @@ function currentLaserSettings() {
     passes: $('laser-passes').valueAsNumber, interval: $('laser-interval').valueAsNumber,
   });
 }
-function orderedLayers() {
-  return [...elements].sort((a, b) => (a.laser?.order ?? 99) - (b.laser?.order ?? 99));
+let editingOperation = null;
+const operationName = operation => operation.mode === 'fill' ? 'Fyldgravering' : 'Kontur / skæring';
+
+function jobOperations() {
+  const common = currentLaserSettings();
+  const explicit = elements.some(item => Array.isArray(item.laser));
+  return elements.flatMap(item => {
+    const operations = item.laser?.length ? item.laser : [{ ...common, output: !explicit }];
+    return operations.map((operation, index) => ({ item, operation, index: operations === item.laser ? index : null }));
+  }).sort((a, b) => a.operation.order - b.operation.order);
 }
+
+function loadOperation(operation) {
+  for (const [field, value] of Object.entries({
+    operation: operation.mode, 'layer-order': operation.order, feed: operation.feed,
+    power: operation.power, passes: operation.passes, interval: operation.interval,
+  })) $('laser-' + field).value = value;
+  syncLaserOperation();
+}
+
 function renderLayers() {
+  if (machineMode !== 'laser') return;
   const item = activeElement();
+  if (editingOperation && (editingOperation.item !== item || !item.laser?.[editingOperation.index])) editingOperation = null;
   $('laser-assign-layer').disabled = !item;
-  $('laser-clear-layer').disabled = !item?.laser;
-  $('laser-layer-list').replaceChildren(...orderedLayers().filter(item => item.laser).map(item => {
-    const row = document.createElement('li');
-    const { order, mode, power, passes } = item.laser;
-    row.textContent = order + ' · ' + item.label + ' · ' + (mode === 'fill' ? 'Fyld' : 'Kontur') +
-      ' · ' + power + '% · ' + passes + ' gennemløb';
+  $('laser-assign-layer').textContent = editingOperation ? 'Gem operation' : 'Tilføj operation';
+  $('laser-clear-layer').hidden = !editingOperation;
+  $('laser-edit-target').textContent = editingOperation ? 'Redigerer: ' + item.label :
+    item ? 'Valgt objekt: ' + item.label : 'Vælg tekst eller figur på arbejdsfladen.';
+  let operations;
+  try { operations = jobOperations(); }
+  catch { return; }
+  $('laser-layer-list').replaceChildren(...operations.map(({item, operation, index}) => {
+    const row = document.createElement('tr');
+    const addCell = value => {
+      const cell = row.insertCell();
+      cell.textContent = value;
+      return cell;
+    };
+    addCell(operation.order);
+    addCell(item.label + ' · ' + operationName(operation));
+    addCell(operation.feed + ' mm/min / ' + operation.power + ' %');
+    addCell(operation.passes + '×');
+    const output = document.createElement('input');
+    output.type = 'checkbox';
+    output.checked = operation.output !== false;
+    output.setAttribute('aria-label', 'Med i fil: ' + item.label + ' · ' + operationName(operation));
+    output.addEventListener('change', () => {
+      remember();
+      const next = { ...operation, output: output.checked };
+      if (index === null) {
+        if (!elements.some(element => Array.isArray(element.laser))) {
+          for (const element of elements) element.laser = [{ ...operation }];
+        }
+        item.laser = [next];
+      }
+      else item.laser[index] = next;
+      storeDraft();
+      renderLayers();
+    });
+    row.insertCell().append(output);
+    const actions = row.insertCell();
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'secondary';
+    edit.textContent = 'Redigér';
+    edit.addEventListener('click', () => {
+      if (index === null) {
+        remember();
+        item.laser = [operation];
+        storeDraft();
+      }
+      selected = item.id;
+      editingOperation = { item, index: index ?? 0 };
+      loadOperation(operation);
+      inspector();
+      draw();
+    });
+    actions.append(edit);
+    if (index !== null) {
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'link-button';
+      remove.textContent = 'Fjern';
+      remove.addEventListener('click', () => {
+        remember();
+        item.laser.splice(index, 1);
+        editingOperation = null;
+        storeDraft();
+        renderLayers();
+      });
+      actions.append(remove);
+    }
     return row;
   }));
 }
+
 $('laser-assign-layer').addEventListener('click', () => {
   const item = activeElement();
   if (!item) return;
   try {
-    const layer = currentLaserSettings();
+    const operation = currentLaserSettings();
     remember();
-    item.laser = layer;
+    item.laser ??= [];
+    if (!editingOperation && elements.reduce((count, element) => count + (element.laser?.length || 0), 0) >= 50) {
+      throw new Error('En jobfil kan indeholde op til 50 operationer.');
+    }
+    if (editingOperation?.item === item) {
+      const { index } = editingOperation;
+      item.laser[index] = { ...operation, output: item.laser[index].output };
+      editingOperation = null;
+    } else {
+      item.laser.push(operation);
+    }
     storeDraft();
     renderLayers();
   } catch (failure) { feedback(failure.message, true); }
 });
 $('laser-clear-layer').addEventListener('click', () => {
-  const item = activeElement();
-  if (!item?.laser) return;
-  remember();
-  item.laser = null;
-  storeDraft();
+  editingOperation = null;
   renderLayers();
 });
+for (const field of [...presetFields, 'laser-layer-order']) $(field).addEventListener('change', renderLayers);
 
 const menus = [...document.querySelectorAll('.menu-bar details')];
 function closeMenus(except) { for (const menu of menus) if (menu !== except) menu.open = false; }
@@ -540,16 +630,18 @@ $('setup-remove-camera').addEventListener('change', event => { $('setup-camera')
 $('camera-setup-form').addEventListener('reset', () => { $('setup-camera').disabled = false; });
 
 function laserProgram() {
-    const common = currentLaserSettings();
-    const hasLayers = elements.some(item => item.laser);
-    const layers = hasLayers ? orderedLayers().map(item => {
-      const outlines = geometry(item);
-      return {
-        ...(item.laser || common),
-        design: { paths: outlines.paths, width: item.x + outlines.width, height: item.y + outlines.height },
-      };
-    }) : [{ ...common, design }];
-    return api('/api/laser/export-layers', { layers });
+  if (!elements.some(item => Array.isArray(item.laser))) {
+    return api('/api/laser/export-layers', { layers: [{ ...currentLaserSettings(), design }] });
+  }
+  const layers = jobOperations().filter(({operation}) => operation.output !== false).map(({item, operation}) => {
+    const outlines = geometry(item);
+    return {
+      ...operation,
+      design: { paths: outlines.paths, width: item.x + outlines.width, height: item.y + outlines.height },
+    };
+  });
+  if (!layers.length) throw new Error('Vælg mindst én operation under Med i fil.');
+  return api('/api/laser/export-layers', { layers });
 }
 
 function drawingContext(canvas, bounds) {

@@ -142,7 +142,7 @@ function parseLayer(value) {
       !Number.isFinite(value.interval) || value.interval < .1 || value.interval > 5) {
     throw new Error('Laserlaget har ugyldige indstillinger.');
   }
-  return { mode: value.mode, order: value.order, feed: value.feed, power: value.power, passes: value.passes, interval: value.interval };
+  return { mode: value.mode, order: value.order, feed: value.feed, power: value.power, passes: value.passes, interval: value.interval, output: value.output !== false };
 }
 function decodeProject(data) {
   const error = () => new Error('Projektfilen indeholder ugyldige data.');
@@ -170,10 +170,12 @@ function decodeProject(data) {
     if (text != null && (text.format !== 'text' || typeof text.text !== 'string' || text.text.length > 1600 ||
         typeof text.family !== 'string' || text.family.length > 256 || typeof text.bold !== 'boolean' ||
         typeof text.italic !== 'boolean')) throw error();
+    const operations = Array.isArray(item.laser) ? item.laser : item.laser ? [item.laser] : [];
+    if (operations.length > 50 || operations.some(operation => !operation)) throw error();
     used.add(item.id);
     return { id: item.id, label: item.label, size: item.size, x: item.x, y: item.y, angle: item.angle,
       mirror: item.mirror, text: text ? { format: 'text', text: text.text, family: text.family, bold: text.bold, italic: text.italic } : null,
-      base: { width, height, paths }, laser: parseLayer(item.laser) };
+      base: { width, height, paths }, laser: item.laser == null ? null : operations.map(parseLayer) };
   });
   const measures = {};
   for (const id of projectNumbers) {
@@ -924,7 +926,7 @@ $('duplicate').addEventListener('click', () => {
     const x = item.x + outline.width + 4;
     addElement(item.base, item.label, sourceFormat,
       x + outline.width <= $('area_x').valueAsNumber ? { x, y: item.y } : { x: item.x, y: item.y + outline.height + 4 });
-    Object.assign(activeElement(), { size: item.size, angle: item.angle, mirror: item.mirror, laser: item.laser });
+    Object.assign(activeElement(), { size: item.size, angle: item.angle, mirror: item.mirror, laser: item.laser?.map(operation => ({ ...operation })) });
     inspector();
     rebuild();
   } catch (error) { feedback(error.message, true); }

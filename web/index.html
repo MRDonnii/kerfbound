@@ -198,7 +198,8 @@
         </form>
         <form id="laser-export" class="laser-only">
           <fieldset>
-            <legend>G-kodefil til M81</legend>
+            <legend>Gravering og skæring</legend>
+            <p id="laser-edit-target" class="laser-note"></p>
             <label class="layer-select">Materialeprofil<select id="laser-preset"></select></label>
             <div class="preset-tools">
               <input id="laser-preset-name" type="text" maxlength="60" aria-label="Navn på materialeprofil" placeholder="Profilnavn">
@@ -206,7 +207,7 @@
               <button type="button" class="secondary" id="laser-remove-preset" disabled>Fjern</button>
             </div>
             <div class="fields">
-              <label>Bearbejdning<select id="laser-operation"><option value="line">Kontur</option><option value="fill">Fyld</option></select></label>
+              <label>Bearbejdning<select id="laser-operation"><option value="line">Kontur / skæring</option><option value="fill">Fyldgravering</option></select></label>
               <label>Hastighed (mm/min)<input id="laser-feed" type="number" min="1" max="10000" value="600" required></label>
               <label>Effekt (%)<input id="laser-power" type="number" min="0" max="100" step="any" value="0" required></label>
               <label>Passeringer<input id="laser-passes" type="number" min="1" max="10" value="1" required></label>
@@ -214,12 +215,18 @@
             </div>
             <div class="preset-tools">
               <label>Rækkefølge <input id="laser-layer-order" type="number" min="1" max="99" value="1" required></label>
-              <button type="button" class="secondary" id="laser-assign-layer" disabled>Anvend på valgt element</button>
-              <button type="button" class="secondary" id="laser-clear-layer" disabled>Brug fælles indstillinger</button>
+              <button type="button" class="secondary" id="laser-assign-layer" disabled>Tilføj operation</button>
+              <button type="button" class="secondary" id="laser-clear-layer" hidden>Afslut redigering</button>
             </div>
-            <ol id="laser-layer-list" aria-label="Laserlag i kørselsrækkefølge"></ol>
-            <p class="laser-note">Filen bruger laserens G54-arbejdsnulpunkt. Standardværdien for effekt er 0 %.</p>
-            <button type="submit" class="primary" id="laser-export-button" disabled>Hent G-kode</button>
+            <div class="laser-operation-table">
+              <table>
+                <caption>Kørselsrækkefølge</caption>
+                <thead><tr><th scope="col">Nr.</th><th scope="col">Objekt og operation</th><th scope="col">Hastighed / effekt</th><th scope="col">Gennemløb</th><th scope="col">Med i fil</th><th scope="col">Handling</th></tr></thead>
+                <tbody id="laser-layer-list"></tbody>
+              </table>
+            </div>
+            <p class="laser-note">Med tildelte operationer kommer kun rækker markeret Med i fil med. Jobfilen bruger laserens G54-arbejdsnulpunkt.</p>
+            <button type="submit" class="primary" id="laser-export-button" disabled>Byg og hent jobfil</button>
           </fieldset>
         </form>
         <p id="feedback" aria-live="polite" class="feedback" hidden></p>
