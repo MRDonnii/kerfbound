@@ -400,3 +400,12 @@ main { padding-top:1.2rem; }
   .machine-monitor { grid-template-columns:minmax(0,1fr); gap:.7rem; padding:.75rem; }
   .machine-command-bar { padding:.65rem .75rem; }
 }
+
+.machine-context { margin:0 0 .25rem; color:var(--muted); font-size:.75rem; font-weight:650; }
+#vinyl-settings .fields, #laser-default-form .fields { max-width:42rem; }
+#vinyl-settings button, #laser-default-form button { justify-self:start; }
+#laser-default-form button { margin-top:.65rem; }
+#laser-setup > form + form { border-top:1px solid var(--line); margin-top:1rem; padding-top:.9rem; }
+.vinyl-machine { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.7rem; padding:1rem 1.15rem; margin-bottom:.9rem; }
+.vinyl-machine p { color:var(--muted); font-size:.83rem; margin:.25rem 0 0; }
+.vinyl-machine .actions { margin:0; }

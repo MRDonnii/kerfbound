@@ -27,10 +27,11 @@ const coordinates = new Intl.NumberFormat('da', { maximumFractionDigits: 3 });
 function switchMachine(mode) {
   if (mode === machineMode) return;
   storeDraft();
-  let incoming;
+  let incoming, incomingSettings;
   try {
     const saved = JSON.parse(localStorage.getItem(draftKey(mode)) || 'null');
-    if (saved?.elements?.length && saved.settings) incoming = decodeProject({ ...saved, version: 1 });
+    if (saved?.settings) incomingSettings = decodeProjectSettings(saved.settings);
+    if (saved?.elements?.length && incomingSettings) incoming = decodeProject({ ...saved, version: 1 });
   } catch {}
   ++sourceVersion;
   elements.splice(0, elements.length, ...(incoming?.elements || []));
@@ -44,6 +45,9 @@ function switchMachine(mode) {
   feedback('');
   machineMode = mode;
   document.documentElement.dataset.machine = mode;
+  try { localStorage.setItem('kerfbound-machine', mode); } catch {}
+  editingOperation = null;
+  textPlace(false);
   $('mode-vinyl').setAttribute('aria-pressed', String(mode === 'vinyl'));
   $('mode-laser').setAttribute('aria-pressed', String(mode === 'laser'));
   if (mode === 'laser') {
@@ -53,7 +57,7 @@ function switchMachine(mode) {
   } else {
     showCamera(false);
   }
-  if (mode === 'vinyl' && incoming) applyProjectSettings(incoming.settings);
+  if (mode === 'vinyl' && incomingSettings) applyProjectSettings(incomingSettings);
   inspector();
   rebuild(false);
   workspaceView(activeWorkspaceView);
@@ -74,6 +78,9 @@ function renderLaser() {
     laserView.connected ? (labels[state] || state || 'USB tilsluttet') : 'USB frakoblet');
   $('laser-position').textContent = pos ? 'X ' + shown(pos.machine[0]) + ' · Y ' + shown(pos.machine[1]) + ' mm' : 'X – · Y –';
   $('laser-read').disabled = !!busy;
+  $('laser-setup-read').disabled = !!busy;
+  $('laser-setup-controller').textContent = !laserView?.connected ? 'USB frakoblet' :
+    profile ? 'USB tilsluttet · ' + shown(values[130]) + ' × ' + shown(values[131]) + ' mm' : 'USB tilsluttet · læs arbejdsområdet fra controlleren';
   $('laser-home').disabled = !!busy || !laserView?.connected || values[22] !== 1 || !['Alarm', 'Idle'].includes(state);
   $('laser-download').disabled = !profile;
   for (const button of jogButtons) button.disabled = !!busy || !laserView?.homed || state !== 'Idle';
@@ -110,13 +117,20 @@ async function laserAction(action, data = {}) {
   if (machineMode !== 'laser' || laserPending || framePending || frameStatus.active) return;
   laserPending = { read: 'Læser controller', home: 'Kører til hjem', jog: 'Flytter hovedet' }[action];
   $('laser-feedback').textContent = '';
+  $('laser-setup-feedback').hidden = true;
   renderLaser();
   try {
     laserView = await api('/api/laser/' + action, data);
     if (action === 'home') $('laser-feedback').textContent = 'Homing bekræftet. Du kan bruge pilene.';
-    if (action === 'read' && design) preview();
+    if (action === 'read') {
+      $('laser-setup-feedback').textContent = 'Controllerens indstillinger er læst.';
+      $('laser-setup-feedback').hidden = false;
+      if (design) preview();
+    }
   } catch (error) {
     $('laser-feedback').textContent = error.message;
+    $('laser-setup-feedback').textContent = error.message;
+    $('laser-setup-feedback').hidden = false;
   } finally {
     laserPending = false;
     await refreshLaser();
@@ -180,6 +194,7 @@ function showCamera(show) {
 $('mode-vinyl').addEventListener('click', () => switchMachine('vinyl'));
 $('mode-laser').addEventListener('click', () => switchMachine('laser'));
 $('laser-read').addEventListener('click', () => laserAction('read'));
+$('laser-setup-read').addEventListener('click', () => laserAction('read'));
 $('laser-home').addEventListener('click', () => laserAction('home'));
 for (const button of jogButtons) button.addEventListener('click', () => {
   const [x, y] = button.dataset.jog.split(',').map(Number);
@@ -483,6 +498,7 @@ $('laser-frame-stop').addEventListener('click', async () => {
   }
 });
 function followLaserRun() {
+  if (machineMode !== 'laser') { followingLaserRun = false; return; }
   const state = laserView?.position?.state;
   const running = frameStatus.active || framePending || state === 'Run' ||
     (followingLaserRun && ['Hold', 'Door'].includes(state));
@@ -491,7 +507,6 @@ function followLaserRun() {
     return;
   }
   followingLaserRun = true;
-  switchMachine('laser');
   workspaceView('machine');
   if (toolsView?.camera) showCamera(true);
   else {
@@ -738,16 +753,20 @@ function workspaceView(view) {
   mobileNavigation(false);
   if (activeWorkspaceView !== view) window.scrollTo({ top: 0, behavior: 'instant' });
   activeWorkspaceView = view;
+  $('machine-context').textContent = view === 'app' ? 'Kerfbound' : machineMode === 'laser' ? 'Laser · M81' : 'Vinyl · Megacut';
   $('workspace-title').textContent = {
-    design: 'Arbejdsflade', machine: 'Maskinstyring', jobs: machineMode === 'laser' ? 'Klargjorte jobs' : 'Jobkø', setup: 'Opsætning',
+    design: 'Arbejdsflade', machine: 'Maskinstyring', jobs: machineMode === 'laser' ? 'Klargjorte jobs' : 'Jobkø', setup: 'Maskinindstillinger', app: 'Programindstillinger',
   }[view];
   for (const button of document.querySelectorAll('.menu-bar [data-view]')) {
     if (button.dataset.view === view) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   }
   $('setup-panel').hidden = view !== 'setup';
+  $('app-panel').hidden = view !== 'app';
+  $('vinyl-machine').hidden = machineMode !== 'vinyl' || view !== 'machine';
+  renderVinylSettings();
   $('workspace').hidden = view !== 'design';
-  $('jobs').hidden = machineMode !== 'vinyl' || !['design', 'jobs', 'machine'].includes(view);
+  $('jobs').hidden = machineMode !== 'vinyl' || !['jobs', 'machine'].includes(view);
   laserPanel.hidden = machineMode !== 'laser' || view !== 'machine';
   renderHandoff();
   updateFrame();
@@ -757,6 +776,19 @@ function workspaceView(view) {
   }
   if (view === 'design') draw();
 }
+function renderVinylSettings() {
+  const summary = $('vinyl-machine-summary');
+  summary.textContent = [
+    summary.dataset.connection || 'Afventer USB-status',
+    'Arbejdsbredde ' + shown($('machine_width').valueAsNumber) + ' mm',
+    'Folie ' + shown($('area_x').valueAsNumber) + ' × ' + shown($('area_y').valueAsNumber) + ' mm',
+  ].join(' · ');
+}
+
+$('vinyl-open-settings').addEventListener('click', () => workspaceView('setup'));
+$('vinyl-edit-material').addEventListener('click', () => workspaceView('setup'));
+$('vinyl-open-design').addEventListener('click', () => workspaceView('design'));
+
 for (const button of document.querySelectorAll('[data-view]')) button.addEventListener('click', () => workspaceView(button.dataset.view));
 for (const button of document.querySelectorAll('[data-tool]')) button.addEventListener('click', () => {
   $(button.dataset.tool).click();
@@ -828,6 +860,43 @@ $('setup-form').addEventListener('reset', () => queueMicrotask(syncSetupFields))
 syncSetupFields();
 $('setup-remove-camera').addEventListener('change', event => { $('setup-camera').disabled = event.target.checked; });
 $('camera-setup-form').addEventListener('reset', () => { $('setup-camera').disabled = false; });
+
+const laserDefaultFields = ['mode', 'feed', 'power', 'passes', 'interval'];
+function readLaserDefaults() {
+  const form = $('laser-default-form');
+  return parseLayer(Object.fromEntries([
+    ['order', 1],
+    ...laserDefaultFields.map(key => {
+      const field = form.querySelector('#laser-default-' + key);
+      return [key, key === 'mode' ? field.value : field.valueAsNumber];
+    }),
+  ]));
+}
+$('laser-default-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const status = $('laser-default-message');
+  try {
+    const defaults = readLaserDefaults();
+    localStorage.setItem('kerfbound-laser-defaults', JSON.stringify(defaults));
+    editingOperation = null;
+    loadOperation(defaults);
+    renderLayers();
+    status.textContent = 'Standardindstillingerne for Laser er gemt i denne browser.';
+  } catch (error) { status.textContent = error.message; }
+  status.hidden = false;
+});
+
+function restoreMachinePreferences() {
+  try {
+    const defaults = parseLayer(JSON.parse(localStorage.getItem('kerfbound-laser-defaults') || 'null'));
+    if (defaults) {
+      for (const key of laserDefaultFields) $('laser-default-' + key).value = defaults[key];
+      loadOperation(defaults);
+    }
+    if (localStorage.getItem('kerfbound-machine') === 'laser') switchMachine('laser');
+  } catch {}
+  renderVinylSettings();
+}
 
 function laserJobLayers() {
   if (!elements.some(item => Array.isArray(item.laser))) {
@@ -1016,4 +1085,5 @@ $('simulation-close').addEventListener('click', () => $('simulation-dialog').clo
 $('simulation-dialog').addEventListener('close', () => { cancelAnimationFrame(animationId); simulation = null; });
 new ResizeObserver(paintSimulation).observe($('simulation-canvas'));
 
+restoreMachinePreferences();
 loadLaserJobs();

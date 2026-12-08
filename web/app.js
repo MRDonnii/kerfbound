@@ -72,6 +72,8 @@ function composition() {
 }
 
 function projectSettings() {
+  const values = document.documentElement.dataset.machine === 'laser' ? settings() : null;
+  if (values) return Object.fromEntries([...projectNumbers, ...projectToggles].map(id => [id, values[id]]));
   return Object.fromEntries([
     ...projectNumbers.map(id => [id, $(id).valueAsNumber]),
     ...projectToggles.map(id => [id, $(id).checked]),
@@ -79,6 +81,7 @@ function projectSettings() {
 }
 
 function applyProjectSettings(values) {
+  if (document.documentElement.dataset.machine === 'laser') return;
   for (const id of projectNumbers) $(id).value = values[id];
   for (const id of projectToggles) $(id).checked = values[id];
   matchFoil();
@@ -118,11 +121,11 @@ function restore(from, to) {
 function saveProject() {
   if (!elements.length) return;
   const measures = projectSettings();
-  if (projectNumbers.some(id => !Number.isFinite(measures[id]) || !$(id).validity.valid)) {
+  if (document.documentElement.dataset.machine !== 'laser' && projectNumbers.some(id => !Number.isFinite(measures[id]) || !$(id).validity.valid)) {
     feedback('Ret materialemål og skærevalg, før du gemmer projektet.', true);
     return;
   }
-  const file = new Blob([JSON.stringify({ version: 1, elements, selected, settings: measures })], { type: 'application/json' });
+  const file = new Blob([JSON.stringify({ version: 1, machine: document.documentElement.dataset.machine || 'vinyl', elements, selected, settings: measures })], { type: 'application/json' });
   const url = URL.createObjectURL(file);
   const link = document.createElement('a');
   link.href = url;
@@ -177,19 +180,26 @@ function decodeProject(data) {
       mirror: item.mirror, text: text ? { format: 'text', text: text.text, family: text.family, bold: text.bold, italic: text.italic } : null,
       base: { width, height, paths }, laser: item.laser == null ? null : operations.map(parseLayer) };
   });
+  const measures = decodeProjectSettings(data.settings);
+  return { machine: ['vinyl', 'laser'].includes(data.machine) ? data.machine : null, elements: items, settings: measures, selected: used.has(data.selected) ? data.selected : items[0].id };
+}
+
+function decodeProjectSettings(settings) {
+  const invalid = () => new Error('Projektfilen indeholder ugyldige maskinindstillinger.');
+  const range = (number, low, high) => Number.isFinite(number) && number >= low && number <= high;
   const measures = {};
   for (const id of projectNumbers) {
     const field = $(id);
-    const value = data.settings?.[id];
+    const value = settings?.[id];
     if (!range(value, Number(field.min), Number(field.max)) ||
-        (field.step === '1' && !Number.isInteger(value))) throw error();
+        (field.step === '1' && !Number.isInteger(value))) throw invalid();
     measures[id] = value;
   }
   for (const id of projectToggles) {
-    if (typeof data.settings?.[id] !== 'boolean') throw error();
-    measures[id] = data.settings[id];
+    if (typeof settings?.[id] !== 'boolean') throw invalid();
+    measures[id] = settings[id];
   }
-  return { elements: items, settings: measures, selected: used.has(data.selected) ? data.selected : items[0].id };
+  return measures;
 }
 
 async function openProject(file) {
@@ -199,6 +209,7 @@ async function openProject(file) {
     let data;
     try { data = JSON.parse(await file.text()); } catch { throw new Error('Projektfilen kunne ikke læses.'); }
     const project = decodeProject(data);
+    if (project.machine) switchMachine(project.machine);
     remember(true);
     ++sourceVersion;
     elements.splice(0, elements.length, ...project.elements);
@@ -232,10 +243,7 @@ function loadPreferences() {
       elements.push(...saved.elements);
       sequence = Math.max(0, ...elements.map(item => item.id));
       selected = saved.selected;
-      if (saved.settings && elements.length) {
-        const draft = decodeProject({ ...saved, version: 1 });
-        applyProjectSettings(draft.settings);
-      }
+      if (saved.settings) applyProjectSettings(decodeProjectSettings(saved.settings));
     }
   } catch {}
 }
@@ -247,7 +255,7 @@ function draftKey(mode = document.documentElement.dataset.machine) {
 function storeDraft() {
   try {
     const measures = projectSettings();
-    const settings = projectNumbers.every(id => Number.isFinite(measures[id]) && $(id).validity.valid)
+    const settings = document.documentElement.dataset.machine === 'laser' || projectNumbers.every(id => Number.isFinite(measures[id]) && $(id).validity.valid)
       ? measures : null;
     const value = JSON.stringify({ elements, selected, settings });
     if (value.length < 2_500_000) localStorage.setItem(draftKey(), value);
@@ -484,7 +492,9 @@ function preview(delay = 120) {
   const request = ++previewVersion;
   plan = null;
   setActions();
-  if (!Array.from($('settings').querySelectorAll('input, select')).every(field => field.validity.valid)) {
+  const validLayout = $('settings').checkValidity();
+  const validMaterial = document.documentElement.dataset.machine === 'laser' || $('vinyl-settings').checkValidity();
+  if (!validLayout || !validMaterial) {
     feedback('Kontrollér tallene i jobindstillingerne.', true);
     draw();
     return;
@@ -727,12 +737,16 @@ async function refreshStatus() {
     statusReady = true;
     setConnection('connection', 'Vinyl', status.simulated ? 'simulated' : status.connected ? 'online' : 'offline');
     setConnection('laser-connection', 'Laser', status.laser_connected ? 'online' : 'offline');
+    $('vinyl-machine-summary').dataset.connection = status.simulated ? 'Simulation' : status.connected ? 'USB tilsluttet' : 'USB frakoblet';
+    if (typeof renderVinylSettings === 'function') renderVinylSettings();
     jobs(status);
   } catch {
     if (request !== statusRequest) return;
     statusReady = false;
     setConnection('connection', 'Vinyl', 'unknown');
     setConnection('laser-connection', 'Laser', 'unknown');
+    $('vinyl-machine-summary').dataset.connection = 'USB-status ukendt';
+    if (typeof renderVinylSettings === 'function') renderVinylSettings();
   }
   setActions();
 }
@@ -966,7 +980,7 @@ $('tab-shape').addEventListener('submit', event => {
 });
 
 const geometryInputs = new Set(['width', 'x', 'y', 'rotation', 'mirror']);
-$('settings').addEventListener('change', event => {
+function updateDesignSettings(event) {
   const field = event.target;
   const item = activeElement();
   if (field.id === 'elements') return;
@@ -987,13 +1001,18 @@ $('settings').addEventListener('change', event => {
     item[property] = field.id === 'mirror' ? field.checked : field.valueAsNumber;
   }
   rebuild();
-});
+  if (typeof renderVinylSettings === 'function') renderVinylSettings();
+}
+$('settings').addEventListener('change', updateDesignSettings);
+$('vinyl-settings').addEventListener('change', updateDesignSettings);
+$('vinyl-settings').addEventListener('submit', event => event.preventDefault());
 $('save-foil').addEventListener('click', () => {
   const fields = ['area_x', 'area_y', 'machine_width'];
   if (!fields.every(id => $(id).reportValidity())) return;
   const width = $('area_x').valueAsNumber, length = $('area_y').valueAsNumber;
   if (width > $('machine_width').valueAsNumber) {
-    feedback('Folien er bredere end maskinens angivne arbejdsbredde.', true);
+    $('vinyl-settings-message').hidden = false;
+    $('vinyl-settings-message').textContent = 'Folien er bredere end maskinens angivne arbejdsbredde.';
     return;
   }
   addFoilOption(width, length);
@@ -1004,7 +1023,8 @@ $('save-foil').addEventListener('click', () => {
       .map(option => option.value.split('/').map(Number));
     localStorage.setItem('kerfbound-foils', JSON.stringify(saved));
   } catch {}
-  feedback('Foliemålet er gemt i denne browser.');
+  $('vinyl-settings-message').hidden = false;
+  $('vinyl-settings-message').textContent = 'Foliemålet er gemt i denne browser.';
 });
 
 const canvas = $('canvas');

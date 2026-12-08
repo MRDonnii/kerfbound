@@ -33,19 +33,19 @@
           <button type="button" data-tool="remove-element">Fjern element</button>
         </div></details>
         <div class="nav-divider"></div>
-        <button type="button" data-view="setup">Opsætning</button>
+        <button type="button" data-view="setup">Maskinindstillinger</button>
+        <button type="button" data-view="app">Programindstillinger</button>
       </nav>
     </aside>
     <main>
       <header class="workspace-header">
-        <h1 id="workspace-title">Arbejdsflade</h1>
+        <div><p class="machine-context" id="machine-context">Vinyl · Megacut</p><h1 id="workspace-title">Arbejdsflade</h1></div>
         <div class="workspace-controls"><div class="machine-tabs" role="group" aria-label="Vælg maskine">
           <button id="mode-vinyl" class="secondary" type="button" aria-pressed="true">Vinyl</button>
           <button id="mode-laser" class="secondary" type="button" aria-pressed="false">Laser</button>
         </div><div class="top-status" aria-label="USB-forbindelser"><span class="connection" id="connection"><i></i><span>Vinyl · –</span></span><span class="connection" id="laser-connection"><i></i><span>Laser · –</span></span></div></div>
       </header>
-    <section class="panel setup-panel" id="setup-panel" hidden>
-      <div class="panel-head"><h2>Opsætning</h2></div>
+    <section class="panel setup-panel" id="app-panel" hidden aria-labelledby="workspace-title">
       <div class="setup-body">
         <section><h3>Udseende</h3><div class="theme-settings"><label class="theme-label"><span>Visning</span><select id="theme" aria-label="Lys eller mørk visning"><option value="auto">Auto</option><option value="light">Lys</option><option value="dark">Mørk</option></select></label><label class="theme-label"><span>Tema</span><select id="palette" aria-label="Farvetema"><option value="forest">Skov</option><option value="ocean">Havblå</option><option value="graphite">Grafit</option><option value="copper">Kobber</option><option value="violet">Lilla</option></select></label></div></section>
         <section><h3>Softwareopdatering</h3><span id="update-version"></span>
@@ -53,6 +53,48 @@
           <button id="update-install" type="button" class="primary" hidden>Installér opdatering</button>
           <p id="update-message" aria-live="polite"></p>
         </section>
+      </div>
+    </section>
+    <section class="panel setup-panel" id="setup-panel" hidden aria-labelledby="workspace-title">
+      <div class="setup-body vinyl-only" id="vinyl-setup">
+        <h3>Megacut · Folie og skærevalg</h3>
+        <form id="vinyl-settings">
+              <div class="fields">
+                <label>Maskinens arbejdsbredde (mm)<input type="number" id="machine_width" value="1350" min="1" max="2000" step="any" required></label>
+                <label>Folieforvalg<select id="foil"><option value="">Eget mål</option><option value="305">305 mm</option><option value="381">381 mm</option><option value="500">500 mm</option><option value="610">610 mm</option><option value="762">762 mm</option><option value="1000">1.000 mm</option><option value="1220">1.220 mm</option><option value="1350">1.350 mm</option></select></label>
+                <label>Tilgængelig foliebredde (mm)<input type="number" id="area_x" value="100" min="1" max="2000" step="any" required></label>
+                <label>Tilgængelig folielængde (mm)<input type="number" id="area_y" value="100" min="1" max="10000" step="any" required></label>
+                <label>Kopier<input type="number" id="copies" value="1" min="1" max="100" step="1" required></label>
+                <label>Kolonner<input type="number" id="columns" value="1" min="1" max="20" step="1" required></label>
+                <button type="button" class="secondary" id="save-foil">Gem foliemål</button>
+                <label>Mellemrum (mm)<input type="number" id="spacing" value="5" min="0" max="200" step="any" required></label>
+                <label>Afpilningsramme (mm)<input type="number" id="weed" value="0" min="0" max="25" step="any" required></label>
+                <label>Overskæring (mm)<input type="number" id="overcut" value="0" min="0" max="2" step="any" required></label>
+              </div>
+              <label class="check"><input type="checkbox" id="inside_first" checked> Små konturer først</label>
+              <label class="check"><input type="checkbox" id="return_to_origin" checked> Tilbage til nulpunkt efter job</label>
+        </form>
+        <p id="vinyl-settings-message" role="status" hidden></p>
+      </div>
+      <div class="setup-body laser-only" id="laser-setup">
+        <section>
+          <h3>M81 · Controller</h3>
+          <p id="laser-setup-controller">–</p>
+          <button type="button" class="secondary" id="laser-setup-read">Læs controller</button>
+          <p id="laser-setup-feedback" role="status" hidden></p>
+        </section>
+        <form id="laser-default-form">
+          <h3>Standard for nye laseroperationer</h3>
+          <div class="fields">
+            <label>Bearbejdning<select id="laser-default-mode"><option value="line">Kontur / skæring</option><option value="fill">Fyldgravering</option></select></label>
+            <label>Hastighed (mm/min)<input id="laser-default-feed" type="number" min="1" max="10000" value="600" required></label>
+            <label>Effekt (%)<input id="laser-default-power" type="number" min="0" max="100" step="any" value="0" required></label>
+            <label>Gennemløb<input id="laser-default-passes" type="number" min="1" max="10" value="1" required></label>
+            <label>Linjeafstand (mm)<input id="laser-default-interval" type="number" min="0.1" max="5" step="any" value="0.2" required></label>
+          </div>
+          <button type="submit" class="primary">Gem laserstandard</button>
+          <p id="laser-default-message" role="status" hidden></p>
+        </form>
         <form id="setup-form">
           <h3>Lasertilbehør</h3>
           <p>Indstillingerne gemmes på Pi’en. Tomme adressefelter bevarer de gemte forbindelser.</p>
@@ -163,7 +205,7 @@
           </form>
           <div class="empty" id="empty"><span class="empty-icon" aria-hidden="true">◇</span><strong>Tilføj et design</strong><span>Importér en fil, skriv tekst eller prøv en testfirkant.</span></div>
         </div>
-        <div class="stage-footer"><span><i class="legend"></i>Nulpunkt fra skærerens panel</span><label class="preview-toggle"><input id="zoom-job" type="checkbox" checked> Zoom til job</label></div>
+        <div class="stage-footer"><span><i class="legend"></i><span class="vinyl-only">Nulpunkt fra skærerens panel</span><span class="laser-only">Jobnulpunkt på laserens arbejdsområde</span></span><label class="preview-toggle"><input id="zoom-job" type="checkbox" checked> Zoom til job</label></div>
       </section>
       <section class="panel editor" aria-labelledby="design-title">
         <div class="panel-head"><h2 id="design-title">Design</h2><button class="link-button" id="square" type="button">Testfirkant</button></div>
@@ -206,25 +248,9 @@
               <label>X fra nulpunkt (mm)<input type="number" id="x" value="0" min="0" step="any" required></label>
               <label>Y fra nulpunkt (mm)<input type="number" id="y" value="0" min="0" step="any" required></label>
             </div>
-            <label class="check"><input id="mirror" type="checkbox"> Spejl til tekstilfolie</label>
+            <label class="check"><input id="mirror" type="checkbox"> Spejl vandret</label>
           </fieldset>
-            <details class="vinyl-only">
-              <summary>Materiale, kopier og skærevalg</summary>
-              <div class="fields">
-                <label>Maskinens arbejdsbredde (mm)<input type="number" id="machine_width" value="1350" min="1" max="2000" step="any" required></label>
-                <label>Folieforvalg<select id="foil"><option value="">Eget mål</option><option value="305">305 mm</option><option value="381">381 mm</option><option value="500">500 mm</option><option value="610">610 mm</option><option value="762">762 mm</option><option value="1000">1.000 mm</option><option value="1220">1.220 mm</option><option value="1350">1.350 mm</option></select></label>
-                <label>Tilgængelig foliebredde (mm)<input type="number" id="area_x" value="100" min="1" max="2000" step="any" required></label>
-                <label>Tilgængelig folielængde (mm)<input type="number" id="area_y" value="100" min="1" max="10000" step="any" required></label>
-                <label>Kopier<input type="number" id="copies" value="1" min="1" max="100" step="1" required></label>
-                <label>Kolonner<input type="number" id="columns" value="1" min="1" max="20" step="1" required></label>
-                <button type="button" class="secondary" id="save-foil">Gem foliemål</button>
-                <label>Mellemrum (mm)<input type="number" id="spacing" value="5" min="0" max="200" step="any" required></label>
-                <label>Afpilningsramme (mm)<input type="number" id="weed" value="0" min="0" max="25" step="any" required></label>
-                <label>Overskæring (mm)<input type="number" id="overcut" value="0" min="0" max="2" step="any" required></label>
-              </div>
-              <label class="check"><input type="checkbox" id="inside_first" checked> Små konturer først</label>
-              <label class="check"><input type="checkbox" id="return_to_origin" checked> Tilbage til nulpunkt efter job</label>
-            </details>
+
         </form>
         <form id="laser-export" class="laser-only">
           <fieldset>
@@ -260,9 +286,16 @@
           </fieldset>
         </form>
         <p id="feedback" aria-live="polite" class="feedback" hidden></p>
-        <div class="actions job-preparation vinyl-only"><button id="add-frame" type="button" class="secondary" disabled>Klargør rammetest</button><button id="add-dry" type="button" class="secondary" disabled>Klargør tørtest</button><button id="add-cut" type="button" class="primary" disabled>Klargør skærejob</button></div>
+        <div class="actions job-preparation vinyl-only"><button type="button" id="vinyl-edit-material" class="secondary">Folie og skærevalg</button><button id="add-frame" type="button" class="secondary" disabled>Klargør rammetest</button><button id="add-dry" type="button" class="secondary" disabled>Klargør tørtest</button><button id="add-cut" type="button" class="primary" disabled>Klargør skærejob</button></div>
       </section>
     </div>
+    <section class="panel vinyl-machine vinyl-only" id="vinyl-machine" hidden aria-labelledby="vinyl-machine-heading">
+      <div><h2 id="vinyl-machine-heading">Megacut · Vinylstyring</h2><p id="vinyl-machine-summary"></p></div>
+      <div class="actions">
+        <button type="button" class="secondary" id="vinyl-open-settings">Maskinindstillinger</button>
+        <button type="button" class="secondary" id="vinyl-open-design">Til arbejdsfladen</button>
+      </div>
+    </section>
     <section class="panel jobs vinyl-only" id="jobs" aria-labelledby="jobs-title">
       <div class="panel-head"><h2 id="jobs-title">Jobkø</h2><span id="job-count">0 klar</span></div>
       <div id="job-list"><p class="no-jobs">Ingen job i køen.</p></div>
