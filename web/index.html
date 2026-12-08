@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="da">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101b18">
+  <title>Kerfbound · Skæreværksted</title>
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+  <script src="/laser.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <a class="brand" href="/" aria-label="Kerfbound forside"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect x="1" y="1" width="62" height="62" rx="15" class="mark-tile"/><path d="M19 48V16m26 1L19 37m13-10 15 21" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="19" cy="48" r="4.7"/><circle cx="45" cy="17" r="4.7"/><circle cx="47" cy="48" r="4.7"/></svg><strong>Kerfbound</strong></a>
+      <div class="top-tools"><label class="theme-label"><span>Visning</span><select id="theme" aria-label="Lys eller mørk visning"><option value="auto">Auto</option><option value="light">Lys</option><option value="dark">Mørk</option></select></label><label class="theme-label"><span>Tema</span><select id="palette" aria-label="Farvetema"><option value="forest">Skov</option><option value="ocean">Havblå</option><option value="graphite">Grafit</option><option value="copper">Kobber</option><option value="violet">Lilla</option></select></label><span class="connection" id="connection"><i></i><span>Forhåndsvisning</span></span></div>
+    </div>
+  </header>
+  <main>
+    <div class="page-title">
+      <h1>Skæreværksted</h1>
+      <div class="project-actions">
+        <label class="secondary project-open">Åbn projekt<input id="project-file" type="file" accept=".kerfbound,application/json"></label>
+        <button id="save-project" type="button" class="secondary" disabled>Gem projekt</button>
+        <a href="#jobs" class="job-link vinyl-only">Jobkø <span aria-hidden="true">↓</span></a>
+      </div>
+    </div>
+    <details class="update-box"><summary>Softwareopdatering</summary>
+      <span id="update-version"></span>
+      <button id="update-check" type="button" class="secondary">Søg efter opdatering</button>
+      <button id="update-install" type="button" class="primary" hidden>Installér opdatering</button>
+      <p id="update-message" aria-live="polite"></p>
+    </details>
+    <nav class="machine-tabs" aria-label="Vælg maskine">
+      <button id="mode-vinyl" class="secondary" type="button" aria-pressed="true">Vinylskæring</button>
+      <button id="mode-laser" class="secondary" type="button" aria-pressed="false">Laserskæring</button>
+    </nav>
+    <section class="panel laser-panel" id="laser-panel" aria-labelledby="laser-heading" hidden>
+      <div class="panel-head"><h2 id="laser-heading">M81 · Laserstyring</h2><output id="laser-status">–</output></div>
+      <div class="laser-grid">
+        <section>
+          <h3>Flyt hovedet</h3>
+          <div class="position" id="laser-position">X – · Y –</div>
+          <div class="laser-actions">
+            <button type="button" class="secondary" id="laser-read">Læs controller</button>
+            <button type="button" class="secondary" id="laser-home" disabled>Kør til hjem</button>
+          </div>
+          <label class="step-select">Trinlængde<select id="laser-step"><option value="1">1 mm</option><option value="5">5 mm</option><option value="10">10 mm</option></select></label>
+          <div class="jog-pad" aria-label="Flyt laserhovedet">
+            <button type="button" class="secondary jog-y-plus" data-jog="0,1" aria-label="Flyt Y plus" disabled>↑</button>
+            <button type="button" class="secondary jog-x-minus" data-jog="-1,0" aria-label="Flyt X minus" disabled>←</button>
+            <button type="button" class="secondary jog-x-plus" data-jog="1,0" aria-label="Flyt X plus" disabled>→</button>
+            <button type="button" class="secondary jog-y-minus" data-jog="0,-1" aria-label="Flyt Y minus" disabled>↓</button>
+          </div>
+          <p id="laser-feedback" aria-live="polite"></p>
+          <div class="laser-actions">
+            <button type="button" class="secondary" id="laser-frame" disabled>Kør rammetest</button>
+            <button type="button" class="danger" id="laser-frame-stop" hidden>Stop rammetest</button>
+          </div>
+        </section>
+        <section>
+          <h3>Controller</h3>
+          <dl class="machine-info" id="laser-summary"><dt>Firmware</dt><dd>–</dd></dl>
+          <button type="button" class="secondary" id="laser-download" disabled>Hent indstillinger</button>
+          <details id="laser-reports-wrap" hidden><summary>Rå controllerdata</summary><pre id="laser-reports"></pre></details>
+        </section>
+        <section class="laser-peripherals">
+          <h3>Udsugning og air assist</h3>
+          <div class="relay-item"><div><strong>Udsugning</strong><small id="exhaust-state">–</small></div><button type="button" class="secondary" id="exhaust-toggle" disabled>Tænd</button></div>
+          <div class="relay-item"><div><strong>Air assist</strong><small id="air-state">–</small></div><button type="button" class="secondary" id="air-toggle" disabled>Tænd</button></div>
+          <button type="button" class="secondary" id="relay-read">Læs relæstatus</button>
+          <p id="relay-feedback" aria-live="polite"></p>
+        </section>
+        <section>
+          <h3>Værkstedskamera</h3>
+          <div id="camera-window"><img id="laser-camera" alt="Livebillede fra laserens kamera" hidden><p id="camera-state">–</p></div>
+          <button type="button" class="secondary" id="camera-toggle" disabled>Vis livebillede</button>
+        </section>
+      </div>
+    </section>
+    <div class="workspace">
+      <section class="panel stage" aria-labelledby="preview-title">
+        <div class="panel-head"><h2 id="preview-title">Forhåndsvisning</h2><output id="dimensions">–</output></div>
+        <div class="tools" aria-label="Værktøjer til arbejdsfladen">
+          <button type="button" class="secondary" id="place-text" aria-pressed="false">Tekst på pladen</button>
+          <button type="button" class="secondary" id="edit-text" disabled>Redigér tekst</button>
+          <button type="button" class="secondary" id="duplicate" disabled>Duplikér</button>
+          <button type="button" class="secondary" id="remove-element" disabled>Fjern</button>
+          <button type="button" class="secondary" id="undo" disabled>Fortryd</button>
+          <button type="button" class="secondary" id="redo" disabled>Gentag ændring</button>
+        </div>
+        <div class="drawing" id="drawing">
+          <canvas id="canvas" tabindex="0" aria-label="Arbejdsflade. Markér et element, og brug piletasterne til at flytte det."></canvas>
+          <form id="inline-text" hidden>
+            <label>Tekst på pladen<textarea id="inline-value" rows="2" maxlength="800" required></textarea></label>
+            <label>Skrifttype<select id="inline-font"></select></label>
+            <div class="checks"><label><input id="inline-bold" type="checkbox"> Fed</label><label><input id="inline-italic" type="checkbox"> Kursiv</label></div>
+            <div class="inline-actions"><button type="button" class="secondary" id="inline-cancel">Annullér</button><button type="submit" class="primary">Anvend</button></div>
+          </form>
+          <div class="empty" id="empty"><span class="empty-icon" aria-hidden="true">◇</span><strong>Tilføj et design</strong><span>Importér en fil, skriv tekst eller prøv en testfirkant.</span></div>
+        </div>
+        <div class="stage-footer"><span><i class="legend"></i>Nulpunkt fra skærerens panel</span><label class="preview-toggle"><input id="zoom-job" type="checkbox" checked> Zoom til job</label></div>
+      </section>
+      <section class="panel editor" aria-labelledby="design-title">
+        <div class="panel-head"><h2 id="design-title">Design</h2><button class="link-button" id="square" type="button">Testfirkant</button></div>
+        <div class="tabs" aria-label="Vælg designkilde">
+          <button type="button" class="tab active" data-tab="file" aria-expanded="true" aria-controls="tab-file">Fil</button>
+          <button type="button" class="tab" data-tab="text" aria-expanded="false" aria-controls="tab-text">Tekst</button>
+          <button type="button" class="tab" data-tab="shape" aria-expanded="false" aria-controls="tab-shape">Figurer</button>
+          <button type="button" class="tab" data-tab="trace" aria-expanded="false" aria-controls="tab-trace">Kontursporing</button>
+        </div>
+        <div class="source" id="tab-file"><label class="drop" id="drop"><strong>Vælg eller slip en fil</strong><span>SVG, PLT, HPGL</span><input id="file" type="file" accept=".svg,.plt,.hpgl,.hpg"></label></div>
+        <div class="source form" id="tab-text" hidden>
+          <label>Tekst<textarea id="text" maxlength="800" rows="2" placeholder="Skriv din tekst"></textarea></label>
+          <label>Skrifttype<select id="font"><option>Henter skrifttyper…</option></select></label>
+          <div class="checks"><label><input id="bold" type="checkbox"> Fed</label><label><input id="italic" type="checkbox"> Kursiv</label><label class="small-upload">Tilføj skrifttype<input id="font-file" type="file" accept=".ttf,.otf,.ttc"></label></div>
+          <button type="button" id="make-text" class="secondary">Lav tekstkonturer</button>
+        </div>
+        <form class="source form" id="tab-shape" hidden>
+          <label>Figur<select id="shape-type"><option value="rect">Rektangel</option><option value="round">Afrundet rektangel</option><option value="ellipse">Ellipse</option></select></label>
+          <div class="fields">
+            <label>Bredde (mm)<input type="number" id="shape-width" value="40" min="0.5" max="2000" step="any" required></label>
+            <label>Højde (mm)<input type="number" id="shape-height" value="25" min="0.5" max="10000" step="any" required></label>
+          </div>
+          <label id="shape-corner" hidden>Hjørneradius (mm)<input type="number" id="shape-radius" value="4" min="0.1" max="100" step="any" required disabled></label>
+          <button type="submit" class="secondary">Tilføj figur</button>
+        </form>
+        <div class="source form" id="tab-trace" hidden>
+          <label class="drop"><strong>Vælg et billede</strong><span>PNG, JPG, WEBP</span><input id="bitmap" type="file" accept="image/png,image/jpeg,image/webp,image/bmp"></label>
+          <label>Tærskel <output id="threshold-value">150</output><input id="threshold" type="range" min="0" max="255" value="150"></label>
+          <label class="check"><input id="invert" type="checkbox"> Spor lyse områder</label>
+          <button id="trace" type="button" class="secondary">Spor konturer</button>
+        </div>
+        <p id="file-name" class="file-name" hidden></p>
+        <form id="settings">
+          <fieldset id="layout" disabled>
+            <legend>Valgt element</legend>
+            <label class="layer-select">Element på pladen<select id="elements"></select></label>
+            <div class="fields">
+              <label id="size-label">Bredde (mm)<input type="number" id="width" value="20" min="0.025" step="any" required></label>
+              <label>Vinkel (°)<input type="number" id="rotation" value="0" min="-360" max="360" step="any" required></label>
+              <label>X fra nulpunkt (mm)<input type="number" id="x" value="0" min="0" step="any" required></label>
+              <label>Y fra nulpunkt (mm)<input type="number" id="y" value="0" min="0" step="any" required></label>
+            </div>
+            <label class="check"><input id="mirror" type="checkbox"> Spejl til tekstilfolie</label>
+          </fieldset>
+            <details class="vinyl-only">
+              <summary>Materiale, kopier og skærevalg</summary>
+              <div class="fields">
+                <label>Maskinens arbejdsbredde (mm)<input type="number" id="machine_width" value="1350" min="1" max="2000" step="any" required></label>
+                <label>Folieforvalg<select id="foil"><option value="">Eget mål</option><option value="305">305 mm</option><option value="381">381 mm</option><option value="500">500 mm</option><option value="610">610 mm</option><option value="762">762 mm</option><option value="1000">1.000 mm</option><option value="1220">1.220 mm</option><option value="1350">1.350 mm</option></select></label>
+                <label>Tilgængelig foliebredde (mm)<input type="number" id="area_x" value="100" min="1" max="2000" step="any" required></label>
+                <label>Tilgængelig folielængde (mm)<input type="number" id="area_y" value="100" min="1" max="10000" step="any" required></label>
+                <label>Kopier<input type="number" id="copies" value="1" min="1" max="100" step="1" required></label>
+                <label>Kolonner<input type="number" id="columns" value="1" min="1" max="20" step="1" required></label>
+                <button type="button" class="secondary" id="save-foil">Gem foliemål</button>
+                <label>Mellemrum (mm)<input type="number" id="spacing" value="5" min="0" max="200" step="any" required></label>
+                <label>Afpilningsramme (mm)<input type="number" id="weed" value="0" min="0" max="25" step="any" required></label>
+                <label>Overskæring (mm)<input type="number" id="overcut" value="0" min="0" max="2" step="any" required></label>
+              </div>
+              <label class="check"><input type="checkbox" id="inside_first" checked> Små konturer først</label>
+              <label class="check"><input type="checkbox" id="return_to_origin" checked> Tilbage til nulpunkt efter job</label>
+            </details>
+        </form>
+        <form id="laser-export" class="laser-only">
+          <fieldset>
+            <legend>G-kodefil til M81</legend>
+            <label class="layer-select">Materialeprofil<select id="laser-preset"></select></label>
+            <div class="preset-tools">
+              <input id="laser-preset-name" type="text" maxlength="60" aria-label="Navn på materialeprofil" placeholder="Profilnavn">
+              <button type="button" class="secondary" id="laser-save-preset">Gem profil</button>
+              <button type="button" class="secondary" id="laser-remove-preset" disabled>Fjern</button>
+            </div>
+            <div class="fields">
+              <label>Bearbejdning<select id="laser-operation"><option value="line">Kontur</option><option value="fill">Fyld</option></select></label>
+              <label>Hastighed (mm/min)<input id="laser-feed" type="number" min="1" max="10000" value="600" required></label>
+              <label>Effekt (%)<input id="laser-power" type="number" min="0" max="100" step="any" value="0" required></label>
+              <label>Passeringer<input id="laser-passes" type="number" min="1" max="10" value="1" required></label>
+              <label id="laser-interval-label" hidden>Linjeafstand (mm)<input id="laser-interval" type="number" min="0.1" max="5" step="any" value="0.2" required></label>
+            </div>
+            <p class="laser-note">Filen bruger laserens G54-arbejdsnulpunkt. Standardværdien for effekt er 0 %.</p>
+            <button type="submit" class="primary" id="laser-export-button" disabled>Hent G-kode</button>
+          </fieldset>
+        </form>
+        <p id="feedback" aria-live="polite" class="feedback" hidden></p>
+        <div class="actions job-preparation vinyl-only"><button id="add-frame" type="button" class="secondary" disabled>Klargør rammetest</button><button id="add-dry" type="button" class="secondary" disabled>Klargør tørtest</button><button id="add-cut" type="button" class="primary" disabled>Klargør skærejob</button></div>
+      </section>
+    </div>
+    <section class="panel jobs vinyl-only" id="jobs" aria-labelledby="jobs-title">
+      <div class="panel-head"><h2 id="jobs-title">Jobkø</h2><span id="job-count">0 klar</span></div>
+      <div id="job-list"><p class="no-jobs">Ingen job i køen.</p></div>
+    </section>
+  </main>
+  <dialog id="laser-frame-dialog">
+    <form method="dialog">
+      <h2>Start laserens rammetest</h2>
+      <p>Hovedets aktuelle position bruges som testens nulpunkt. Laseren følger designets ydermål med udgangen slukket og vender tilbage til startpositionen.</p>
+      <div class="actions"><button class="secondary" value="cancel">Tilbage</button><button class="primary" value="start">Start rammetest</button></div>
+    </form>
+  </dialog>
+  <dialog id="start-dialog">
+    <form method="dialog">
+      <h2 id="start-title">Start job</h2>
+      <p id="frame-help" hidden>Rammetesten følger kun ydermålet med knivholderen løftet og vender tilbage til nulpunktet.</p>
+      <p>Sæt nulpunktet på skæreren, og kontrollér pladsen på materialet. Skæreren skal stå på grøn <strong>ONLINE</strong>.</p>
+      <div class="actions"><button class="secondary" value="cancel">Tilbage</button><button class="primary" value="start">Start job</button></div>
+    </form>
+  </dialog>
+  <noscript>Kerfbound kræver JavaScript i browseren.</noscript>
+</body>
+</html>

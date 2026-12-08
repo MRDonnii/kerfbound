@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="name">
+  <title id="name">Kerfbound</title>
+  <rect x="1" y="1" width="62" height="62" rx="15" fill="#c9ef77"/>
+  <path d="M19 48V16m26 1L19 37m13-10 15 21" fill="none" stroke="#142b1c" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="19" cy="48" r="4.7" fill="#142b1c"/>
+  <circle cx="45" cy="17" r="4.7" fill="#142b1c"/>
+  <circle cx="47" cy="48" r="4.7" fill="#142b1c"/>
+</svg>

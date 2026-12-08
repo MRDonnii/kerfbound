@@ -1,0 +1,331 @@
+'use strict';
+
+let machineMode = 'vinyl';
+let laserView = null;
+let laserPending = false;
+let toolsView = null;
+let toolsPending = false;
+let cameraShowing = false;
+let exportingLaser = false;
+let frameStatus = { active: false, stopping: false };
+let framePending = false;
+const laserPanel = $('laser-panel');
+const jogButtons = Array.from(laserPanel.querySelectorAll('[data-jog]'));
+const coordinates = new Intl.NumberFormat('da', { maximumFractionDigits: 3 });
+
+function switchMachine(mode) {
+  if (mode === machineMode) return;
+  storeDraft();
+  let incoming;
+  try {
+    const saved = JSON.parse(localStorage.getItem(draftKey(mode)) || 'null');
+    if (saved?.elements?.length && saved.settings) incoming = decodeProject({ ...saved, version: 1 });
+  } catch {}
+  ++sourceVersion;
+  elements.splice(0, elements.length, ...(incoming?.elements || []));
+  selected = incoming?.selected ?? null;
+  sequence = Math.max(sequence, ...elements.map(item => item.id));
+  editTextTarget = null;
+  tracedElement = null;
+  undoStack.length = 0;
+  redoStack.length = 0;
+  $('inline-text').hidden = true;
+  feedback('');
+  machineMode = mode;
+  document.documentElement.dataset.machine = mode;
+  $('mode-vinyl').setAttribute('aria-pressed', String(mode === 'vinyl'));
+  $('mode-laser').setAttribute('aria-pressed', String(mode === 'laser'));
+  laserPanel.hidden = mode !== 'laser';
+  if (mode === 'laser') {
+    refreshLaser();
+    refreshFrame();
+    refreshTools(false);
+  } else {
+    showCamera(false);
+  }
+  if (mode === 'vinyl' && incoming) applyProjectSettings(incoming.settings);
+  inspector();
+  rebuild(false);
+}
+
+function shown(value) {
+  return Number.isFinite(value) ? coordinates.format(value) : '–';
+}
+
+function renderLaser() {
+  const pos = laserView?.position;
+  const profile = laserView?.profile;
+  const values = profile?.settings || {};
+  const labels = { Idle: 'Klar', Alarm: 'Alarm', Home: 'Homing', Jog: 'Flytter', Run: 'Kører', Hold: 'Pause', Door: 'Dør' };
+  const state = pos?.state;
+  const busy = laserPending || framePending || frameStatus.active;
+  $('laser-status').textContent = (frameStatus.stopping ? 'Stopper rammetest' : (framePending || frameStatus.active ? 'Kører rammetest' : laserPending)) || (!laserView ? 'Læser status' :
+    laserView.connected ? (labels[state] || state || 'USB tilsluttet') : 'USB frakoblet');
+  $('laser-position').textContent = pos ? 'X ' + shown(pos.machine[0]) + ' · Y ' + shown(pos.machine[1]) + ' mm' : 'X – · Y –';
+  $('laser-read').disabled = !!busy;
+  $('laser-home').disabled = !!busy || !laserView?.connected || values[22] !== 1 || !['Alarm', 'Idle'].includes(state);
+  $('laser-download').disabled = !profile;
+  for (const button of jogButtons) button.disabled = !!busy || !laserView?.homed || state !== 'Idle';
+  const rows = [
+    ['Firmware', profile?.firmware || '–'],
+    ['Arbejdsområde', Number.isFinite(values[130]) && Number.isFinite(values[131]) ? shown(values[130]) + ' × ' + shown(values[131]) + ' mm' : '–'],
+    ['Homing', values[22] === 1 ? 'Aktiveret' : '–'],
+    ['Effektskala', Number.isFinite(values[30]) ? 'S0–S' + values[30] : '–'],
+  ];
+  $('laser-summary').replaceChildren(...rows.flatMap(([label, value]) => {
+    const term = document.createElement('dt'), data = document.createElement('dd');
+    term.textContent = label;
+    data.textContent = value;
+    return [term, data];
+  }));
+  $('laser-reports-wrap').hidden = !profile;
+  updateLaserExport();
+  updateFrame();
+  $('laser-reports').textContent = profile ? Object.entries(profile.reports).map(([command, lines]) =>
+    command + '\n' + lines.join('\n')).join('\n\n') : '';
+}
+
+async function refreshLaser() {
+  if (laserPending || framePending || frameStatus.active) return;
+  try {
+    laserView = await api('/api/laser');
+    renderLaser();
+  } catch (error) {
+    $('laser-feedback').textContent = error.message;
+  }
+}
+
+async function laserAction(action, data = {}) {
+  if (machineMode !== 'laser' || laserPending || framePending || frameStatus.active) return;
+  laserPending = { read: 'Læser controller', home: 'Kører til hjem', jog: 'Flytter hovedet' }[action];
+  $('laser-feedback').textContent = '';
+  renderLaser();
+  try {
+    laserView = await api('/api/laser/' + action, data);
+    if (action === 'home') $('laser-feedback').textContent = 'Homing bekræftet. Du kan bruge pilene.';
+    if (action === 'read' && design) preview();
+  } catch (error) {
+    $('laser-feedback').textContent = error.message;
+  } finally {
+    laserPending = false;
+    await refreshLaser();
+    renderLaser();
+  }
+}
+
+async function refreshTools(read = true) {
+  if (toolsPending) return;
+  toolsPending = true;
+  try {
+    toolsView = await api('/api/laser/tools' + (read ? '/read' : ''), read ? {} : undefined);
+    renderTools();
+  } catch (error) { $('relay-feedback').textContent = error.message; }
+  finally { toolsPending = false; }
+}
+
+function renderTools() {
+  for (const key of ['exhaust', 'air']) {
+    const relay = toolsView?.[key];
+    const button = $(key + '-toggle');
+    $(key + '-state').textContent = !relay?.configured ? 'Ikke tilsluttet' :
+      relay.on === true ? 'Tændt' : relay.on === false ? 'Slukket' : 'Status ukendt';
+    button.disabled = relay?.on == null;
+    button.textContent = relay?.on ? 'Sluk' : 'Tænd';
+  }
+  $('camera-toggle').disabled = !toolsView?.camera;
+  if (!cameraShowing) $('camera-state').textContent = toolsView?.camera ? 'Livebilledet er skjult' : 'RTSP-kamera ikke tilsluttet';
+}
+
+async function toggleRelay(key) {
+  const previous = toolsView?.[key]?.on;
+  if (toolsPending || previous == null) return;
+  toolsPending = true;
+  $(key + '-toggle').disabled = true;
+  $('relay-feedback').textContent = '';
+  try {
+    toolsView = await api('/api/laser/tools/' + key, { on: !previous });
+    renderTools();
+  } catch (error) {
+    $(key + '-state').textContent = 'Status ukendt';
+    $('relay-feedback').textContent = error.message;
+  } finally { toolsPending = false; }
+}
+
+function showCamera(show) {
+  const img = $('laser-camera');
+  if (show) img.src = '/api/laser/camera';
+  else img.removeAttribute('src');
+  cameraShowing = show;
+  img.hidden = !show;
+  $('camera-state').hidden = show;
+  $('camera-toggle').textContent = show ? 'Skjul livebillede' : 'Vis livebillede';
+  if (!show) renderTools();
+}
+
+$('mode-vinyl').addEventListener('click', () => switchMachine('vinyl'));
+$('mode-laser').addEventListener('click', () => switchMachine('laser'));
+$('laser-read').addEventListener('click', () => laserAction('read'));
+$('laser-home').addEventListener('click', () => laserAction('home'));
+for (const button of jogButtons) button.addEventListener('click', () => {
+  const [x, y] = button.dataset.jog.split(',').map(Number);
+  laserAction('jog', { x, y, step: Number($('laser-step').value) });
+});
+$('laser-download').addEventListener('click', () => {
+  if (!laserView?.profile) return;
+  const url = URL.createObjectURL(new Blob([JSON.stringify(laserView.profile, null, 2)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'M81-controller.json';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+$('relay-read').addEventListener('click', () => refreshTools());
+$('exhaust-toggle').addEventListener('click', () => toggleRelay('exhaust'));
+$('air-toggle').addEventListener('click', () => toggleRelay('air'));
+$('camera-toggle').addEventListener('click', () => showCamera(!cameraShowing));
+$('laser-camera').addEventListener('error', () => {
+  if (!cameraShowing) return;
+  showCamera(false);
+  $('camera-state').textContent = 'Kunne ikke åbne kameraet.';
+});
+
+function updateLaserExport() {
+  $('laser-export-button').disabled = machineMode !== 'laser' || !plan || !laserView?.profile || exportingLaser;
+}
+function syncLaserOperation() {
+  $('laser-interval-label').hidden = $('laser-operation').value !== 'fill';
+}
+$('laser-operation').addEventListener('change', syncLaserOperation);
+$('laser-export').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!plan || !laserView?.profile || exportingLaser) return;
+  exportingLaser = true;
+  updateLaserExport();
+  try {
+    const result = await api('/api/laser/export', {
+      design, mode: $('laser-operation').value, feed: $('laser-feed').valueAsNumber,
+      power: $('laser-power').valueAsNumber, passes: $('laser-passes').valueAsNumber,
+      interval: $('laser-interval').valueAsNumber,
+    });
+    const url = URL.createObjectURL(new Blob([result.gcode], { type: 'text/plain' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'Kerfbound-M81.gcode';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    feedback('G-kodefilen er klar med ' + result.paths + ' baner.');
+  } catch (error) { feedback(error.message, true); }
+  finally { exportingLaser = false; updateLaserExport(); }
+});
+
+function updateFrame() {
+  $('laser-frame').disabled = machineMode !== 'laser' || !plan || !laserView?.homed ||
+    laserView.position?.state !== 'Idle' || laserPending || framePending || frameStatus.active;
+  $('laser-frame-stop').hidden = !(frameStatus.active || framePending);
+  $('laser-frame-stop').disabled = !frameStatus.active || frameStatus.stopping;
+}
+
+async function refreshFrame() {
+  if (machineMode !== 'laser' && !framePending) return;
+  try {
+    const next = await api('/api/laser/frame');
+    const wasRunning = frameStatus.active;
+    if (frameStatus.active !== next.active || frameStatus.stopping !== next.stopping) {
+      frameStatus = next;
+      renderLaser();
+      if (wasRunning && !next.active && !framePending) refreshLaser();
+    }
+  } catch {}
+}
+
+$('laser-frame').addEventListener('click', () => {
+  const confirm = $('laser-frame-dialog');
+  confirm.returnValue = 'cancel';
+  confirm.showModal();
+});
+$('laser-frame-dialog').addEventListener('close', async event => {
+  if (event.currentTarget.returnValue !== 'start' || !design || !plan || $('laser-frame').disabled) return;
+  framePending = true;
+  $('laser-feedback').textContent = '';
+  renderLaser();
+  try {
+    const result = await api('/api/laser/frame', design);
+    laserView = result.laser;
+    $('laser-feedback').textContent = result.stopped ? 'Rammetesten er stoppet.' : 'Rammetesten er færdig. Hovedet er tilbage ved start.';
+  } catch (error) {
+    $('laser-feedback').textContent = error.message;
+  } finally {
+    framePending = false;
+    await refreshFrame();
+    await refreshLaser();
+    renderLaser();
+  }
+});
+$('laser-frame-stop').addEventListener('click', async () => {
+  try {
+    await api('/api/laser/frame/stop', {});
+    await refreshFrame();
+  } catch (error) {
+    $('laser-feedback').textContent = error.message;
+  }
+});
+setInterval(refreshFrame, 1000);
+
+const presetFields = ['laser-operation', 'laser-feed', 'laser-power', 'laser-passes', 'laser-interval'];
+let presets = [];
+try {
+  const saved = JSON.parse(localStorage.getItem('kerfbound-material-profiles') || '[]');
+  if (Array.isArray(saved)) presets = saved.filter(item => typeof item?.name === 'string' && Array.isArray(item.values)).slice(0, 40);
+} catch {}
+function renderPresets(selected = '') {
+  $('laser-preset').replaceChildren(new Option('Vælg en gemt profil', ''),
+    ...presets.map(item => new Option(item.name, item.name)));
+  $('laser-preset').value = selected;
+  $('laser-remove-preset').disabled = !selected;
+}
+function persistPresets() {
+  try {
+    localStorage.setItem('kerfbound-material-profiles', JSON.stringify(presets));
+    return true;
+  } catch {
+    feedback('Browseren kunne ikke gemme materialeprofilen.', true);
+    return false;
+  }
+}
+$('laser-preset').addEventListener('change', () => {
+  const item = presets.find(item => item.name === $('laser-preset').value);
+  $('laser-remove-preset').disabled = !item;
+  if (!item) return;
+  $('laser-preset-name').value = item.name;
+  presetFields.forEach((id, index) => { $(id).value = item.values[index]; });
+  syncLaserOperation();
+});
+$('laser-save-preset').addEventListener('click', () => {
+  const name = $('laser-preset-name').value.trim();
+  if (!name) { feedback('Giv materialeprofilen et navn.', true); return; }
+  if (!presetFields.every(id => $(id).reportValidity())) return;
+  const previous = presets;
+  const existing = presets.findIndex(item => item.name === name);
+  if (existing < 0 && presets.length >= 40) { feedback('Der kan gemmes op til 40 profiler.', true); return; }
+  presets = previous.slice();
+  const record = { name, values: presetFields.map(id => $(id).value) };
+  if (existing >= 0) presets[existing] = record;
+  else presets.push(record);
+  if (!persistPresets()) { presets = previous; return; }
+  renderPresets(name);
+  feedback('Materialeprofilen er gemt i denne browser.');
+});
+$('laser-remove-preset').addEventListener('click', () => {
+  const selected = $('laser-preset').value;
+  if (!selected) return;
+  const previous = presets;
+  presets = previous.filter(item => item.name !== selected);
+  if (!persistPresets()) { presets = previous; return; }
+  renderPresets();
+  feedback('Materialeprofilen er fjernet.');
+});
+renderPresets();

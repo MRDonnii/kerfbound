@@ -1,0 +1,573 @@
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::mem::MaybeUninit;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub const USB_PATH: &str = "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0";
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Profile {
+    pub firmware: String,
+    pub settings: BTreeMap<u16, f64>,
+    pub reports: BTreeMap<String, Vec<String>>,
+    pub read_at: u64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Position {
+    pub state: String,
+    pub machine: [f64; 3],
+    pub power: f64,
+    pub raw: String,
+}
+
+#[derive(Deserialize)]
+pub struct Jog {
+    pub x: i8,
+    pub y: i8,
+    pub step: f64,
+}
+
+#[derive(Default)]
+pub struct Session {
+    port: Option<Port>,
+    pub position: Option<Position>,
+    pub profile: Option<Profile>,
+    pub homed: bool,
+}
+
+impl Session {
+    pub fn status(&mut self, path: &Path) -> io::Result<Position> {
+        let result = self.port(path).and_then(Port::status);
+        self.update(result)
+    }
+
+    pub fn inspect(&mut self, path: &Path) -> io::Result<()> {
+        self.status(path)?;
+        if !matches!(
+            self.position.as_ref().map(|pos| pos.state.as_str()),
+            Some("Idle" | "Alarm" | "Door" | "Sleep" | "Check")
+        ) {
+            return Err(problem(
+                "Laseren er optaget. Vent med at læse konfigurationen.",
+            ));
+        }
+        let port = self.port(path)?;
+        let mut profile = Profile::default();
+        for command in ["$I", "$$", "$G", "$#", "$N", "$"] {
+            let lines = port.query(command, Duration::from_secs(3))?;
+            if command == "$I" {
+                profile.firmware = lines
+                    .iter()
+                    .find_map(|line| line.strip_prefix("[VER:")?.strip_suffix(']'))
+                    .unwrap_or_default()
+                    .trim_end_matches(':')
+                    .to_owned();
+            }
+            if command == "$$" {
+                for line in &lines {
+                    if let Some((key, value)) =
+                        line.strip_prefix('$').and_then(|line| line.split_once('='))
+                        && let (Ok(key), Ok(value)) = (key.parse(), value.parse::<f64>())
+                        && value.is_finite()
+                    {
+                        profile.settings.insert(key, value);
+                    }
+                }
+            }
+            profile.reports.insert(command.to_owned(), lines);
+        }
+        if profile.firmware.is_empty() || profile.settings.is_empty() {
+            return Err(problem("Controlleren gav en ufuldstændig konfiguration."));
+        }
+        profile.read_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        self.profile = Some(profile);
+        Ok(())
+    }
+
+    pub fn home(&mut self, path: &Path) -> io::Result<()> {
+        let state = self.status(path)?;
+        if !matches!(state.state.as_str(), "Alarm" | "Idle") || state.power != 0.0 {
+            return Err(problem(
+                "Homing kræver en stillestående laser med udgangen på nul.",
+            ));
+        }
+        if !self
+            .profile
+            .as_ref()
+            .is_some_and(|profile| profile.settings.get(&22) == Some(&1.0))
+        {
+            return Err(problem(
+                "Læs konfigurationen, og kontrollér, at homing er slået til.",
+            ));
+        }
+        self.homed = false;
+        let port = self.port(path)?;
+        port.ensure_off()?;
+        let result = port.home();
+        self.update(result)?;
+        self.homed = true;
+        Ok(())
+    }
+
+    pub fn jog(&mut self, path: &Path, jog: Jog) -> io::Result<()> {
+        if i16::from(jog.x).abs() + i16::from(jog.y).abs() != 1
+            || ![1.0, 5.0, 10.0].contains(&jog.step)
+        {
+            return Err(problem("Vælg én retning og et trin på 1, 5 eller 10 mm."));
+        }
+        let position = self.status(path)?;
+        if !self.homed || position.state != "Idle" || position.power != 0.0 {
+            return Err(problem(
+                "Kør til hjemmepositionen i Kerfbound, før du bruger pilene.",
+            ));
+        }
+        let area = self.motion_area()?;
+        let delta = [f64::from(jog.x) * jog.step, f64::from(jog.y) * jog.step];
+        let target = [
+            position.machine[0] + delta[0],
+            position.machine[1] + delta[1],
+        ];
+        if !inside(target, area) {
+            return Err(problem(
+                "Trinnet vil gå uden for området mellem laserens endestop.",
+            ));
+        }
+        let port = self.port(path)?;
+        port.ensure_off()?;
+        let result = port.jog(delta, target);
+        self.update(result)?;
+        Ok(())
+    }
+
+    pub fn frame(
+        &mut self,
+        path: &Path,
+        design: crate::design::Design,
+        cancelled: &impl Fn() -> bool,
+    ) -> io::Result<bool> {
+        design.validate().map_err(problem)?;
+        let pos = self.status(path)?;
+        if !self.homed || pos.state != "Idle" || pos.power != 0.0 {
+            return Err(problem(
+                "Kør til hjemmepositionen i Kerfbound, før du starter rammetesten.",
+            ));
+        }
+        let start = [pos.machine[0], pos.machine[1]];
+        let area = self.motion_area()?;
+        let targets = frame_targets(start, &design, area)?;
+        let port = self.port(path)?;
+        port.ensure_off()?;
+        let mut current = pos;
+        for target in targets {
+            if cancelled() {
+                self.position = Some(current);
+                return Ok(true);
+            }
+            let delta = [
+                target[0] - current.machine[0],
+                target[1] - current.machine[1],
+            ];
+            if delta[0].hypot(delta[1]) < 0.025 {
+                continue;
+            }
+            match port.jog_until(delta, target, cancelled) {
+                Ok((pos, true)) => {
+                    self.position = Some(pos);
+                    return Ok(true);
+                }
+                Ok((pos, false)) => current = pos,
+                Err(failure) => {
+                    let _ = port.cancel_jog();
+                    return self.update(Err(failure)).map(|_| false);
+                }
+            }
+        }
+        self.position = Some(current);
+        Ok(false)
+    }
+
+    fn motion_area(&self) -> io::Result<([f64; 2], [f64; 2])> {
+        let profile = self
+            .profile
+            .as_ref()
+            .ok_or_else(|| problem("Læs laserens konfiguration først."))?;
+        let limit = |key| {
+            profile
+                .settings
+                .get(&key)
+                .copied()
+                .filter(|v| (1.0..=2000.0).contains(v))
+        };
+        let (Some(x_limit), Some(y_limit)) = (limit(130), limit(131)) else {
+            return Err(problem("Laserens arbejdsområde kunne ikke fastslås."));
+        };
+        // The M81 homes toward the lower X/Y ends. Leave its configured pull-off at both ends.
+        let margin = profile.settings.get(&27).copied().unwrap_or(3.0).max(0.5);
+        Ok(([margin; 2], [x_limit - margin, y_limit - margin]))
+    }
+
+    fn port(&mut self, path: &Path) -> io::Result<&mut Port> {
+        if !path.exists() {
+            self.port = None;
+            self.homed = false;
+            self.position = None;
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "Laserens USB-kabel er frakoblet.",
+            ));
+        }
+        if self.port.is_none() {
+            self.homed = false;
+            self.port = Some(Port::open(path)?);
+        }
+        Ok(self.port.as_mut().unwrap())
+    }
+
+    fn update(&mut self, result: io::Result<Position>) -> io::Result<Position> {
+        match result {
+            Ok(pos) => {
+                if pos.state == "Alarm" {
+                    self.homed = false;
+                }
+                self.position = Some(pos.clone());
+                Ok(pos)
+            }
+            Err(error) => {
+                self.homed = false;
+                self.port = None;
+                self.position = None;
+                Err(error)
+            }
+        }
+    }
+}
+
+fn inside(point: [f64; 2], area: ([f64; 2], [f64; 2])) -> bool {
+    (0..2).all(|axis| (area.0[axis]..=area.1[axis]).contains(&point[axis]))
+}
+
+fn frame_targets(
+    start: [f64; 2],
+    design: &crate::design::Design,
+    area: ([f64; 2], [f64; 2]),
+) -> io::Result<[[f64; 2]; 6]> {
+    let mut min = [f64::INFINITY; 2];
+    let mut max = [f64::NEG_INFINITY; 2];
+    for point in design.paths.iter().flatten() {
+        for axis in 0..2 {
+            min[axis] = min[axis].min(start[axis] + point[axis]);
+            max[axis] = max[axis].max(start[axis] + point[axis]);
+        }
+    }
+    if max[0] - min[0] < 0.025 || max[1] - min[1] < 0.025 {
+        return Err(problem(
+            "En rammetest kræver et design med både bredde og højde.",
+        ));
+    }
+    let corners = [min, [max[0], min[1]], max, [min[0], max[1]], min, start];
+    if !corners.into_iter().all(|target| inside(target, area)) {
+        return Err(problem(
+            "Rammen går uden for arbejdsområdet fra hovedets aktuelle position.",
+        ));
+    }
+    Ok(corners)
+}
+
+struct Port {
+    file: File,
+    original: libc::termios,
+    buffer: Vec<u8>,
+}
+
+impl Port {
+    fn open(path: &Path) -> io::Result<Self> {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
+            .open(path)?;
+        let fd = file.as_raw_fd();
+        let mut original = MaybeUninit::uninit();
+        check(unsafe { libc::tcgetattr(fd, original.as_mut_ptr()) })?;
+        let original = unsafe { original.assume_init() };
+        check(unsafe { libc::ioctl(fd, libc::TIOCEXCL) })?;
+        let port = Self {
+            file,
+            original,
+            buffer: Vec::new(),
+        };
+        let mut mode = original;
+        unsafe { libc::cfmakeraw(&mut mode) };
+        mode.c_iflag &= !(libc::IXON | libc::IXOFF | libc::IXANY);
+        mode.c_cflag &= !(libc::CRTSCTS | libc::HUPCL);
+        mode.c_cflag |= libc::CLOCAL | libc::CREAD;
+        check(unsafe { libc::cfsetispeed(&mut mode, libc::B115200) })?;
+        check(unsafe { libc::cfsetospeed(&mut mode, libc::B115200) })?;
+        check(unsafe { libc::tcsetattr(fd, libc::TCSANOW, &mode) })?;
+        std::thread::sleep(Duration::from_millis(250));
+        check(unsafe { libc::tcflush(fd, libc::TCIFLUSH) })?;
+        Ok(port)
+    }
+
+    fn status(&mut self) -> io::Result<Position> {
+        self.file.write_all(b"?")?;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while let Some(line) = self.line(deadline)? {
+            if let Some(position) = parse_position(&line) {
+                return Ok(position);
+            }
+        }
+        Err(problem("Laseren svarede ikke med en læsbar position."))
+    }
+
+    fn query(&mut self, command: &str, timeout: Duration) -> io::Result<Vec<String>> {
+        writeln!(self.file, "{command}")?;
+        let deadline = Instant::now() + timeout;
+        let mut lines = Vec::new();
+        while let Some(line) = self.line(deadline)? {
+            if line == "ok" {
+                return Ok(lines);
+            }
+            if line.starts_with("error:") || line.starts_with("ALARM:") {
+                return Err(problem(line));
+            }
+            if !line.starts_with('<') && !line.is_empty() {
+                if lines.len() >= 256 {
+                    return Err(problem("Controllerens svar var for stort."));
+                }
+                lines.push(line);
+            }
+        }
+        Err(problem(format!(
+            "Controlleren svarede ikke færdigt på {command}."
+        )))
+    }
+
+    fn ensure_off(&mut self) -> io::Result<()> {
+        let modal = self.query("$G", Duration::from_secs(2))?;
+        if modal.iter().any(|line| {
+            line.starts_with("[GC:") && line.split_whitespace().any(|word| word == "M5")
+        }) {
+            Ok(())
+        } else {
+            Err(problem(
+                "Controlleren bekræftede ikke, at laseren er slukket.",
+            ))
+        }
+    }
+
+    fn home(&mut self) -> io::Result<Position> {
+        self.query("$H", Duration::from_secs(65))?;
+        let position = self.status()?;
+        if position.state != "Idle" || position.power != 0.0 {
+            return Err(problem(
+                "Homing blev kvitteret, men laseren står ikke klar.",
+            ));
+        }
+        Ok(position)
+    }
+
+    fn jog(&mut self, delta: [f64; 2], target: [f64; 2]) -> io::Result<Position> {
+        self.jog_until(delta, target, &|| false).map(|(pos, _)| pos)
+    }
+
+    fn jog_until(
+        &mut self,
+        delta: [f64; 2],
+        target: [f64; 2],
+        cancelled: &impl Fn() -> bool,
+    ) -> io::Result<(Position, bool)> {
+        self.query(
+            &format!("$J=G91 G21 X{:.3} Y{:.3} F600", delta[0], delta[1]),
+            Duration::from_secs(3),
+        )?;
+        let deadline =
+            Instant::now() + Duration::from_secs_f64(delta[0].hypot(delta[1]) / 10.0 + 5.0);
+        loop {
+            if cancelled() {
+                return self.cancel_jog().map(|pos| (pos, true));
+            }
+            let pos = self.status()?;
+            if pos.state == "Idle"
+                && pos.power == 0.0
+                && (pos.machine[0] - target[0]).abs() < 0.06
+                && (pos.machine[1] - target[1]).abs() < 0.06
+            {
+                return Ok((pos, false));
+            }
+            if pos.power != 0.0
+                || !matches!(pos.state.as_str(), "Idle" | "Jog")
+                || Instant::now() >= deadline
+            {
+                return Err(problem(format!(
+                    "Laseren bekræftede ikke den ønskede position. {}",
+                    pos.raw
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(120));
+        }
+    }
+
+    fn cancel_jog(&mut self) -> io::Result<Position> {
+        self.file.write_all(&[0x85])?;
+        let deadline = Instant::now() + Duration::from_secs(4);
+        loop {
+            let pos = self.status()?;
+            if pos.state == "Idle" && pos.power == 0.0 {
+                return Ok(pos);
+            }
+            if Instant::now() >= deadline || pos.power != 0.0 || pos.state != "Jog" {
+                return Err(problem(format!(
+                    "Controlleren kunne ikke bekræfte stop. {}",
+                    pos.raw
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn line(&mut self, deadline: Instant) -> io::Result<Option<String>> {
+        loop {
+            if let Some(end) = self.buffer.iter().position(|byte| *byte == b'\n') {
+                let bytes: Vec<_> = self.buffer.drain(..=end).collect();
+                return Ok(Some(String::from_utf8_lossy(&bytes).trim().to_owned()));
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(None);
+            }
+            let mut poll = libc::pollfd {
+                fd: self.file.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            let ready =
+                unsafe { libc::poll(&mut poll, 1, remaining.as_millis().max(1) as libc::c_int) };
+            if ready < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if ready == 0 {
+                return Ok(None);
+            }
+            if poll.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+                return Err(problem("Laserens USB-forbindelse blev afbrudt."));
+            }
+            let mut bytes = [0; 1024];
+            match self.file.read(&mut bytes) {
+                Ok(0) => return Err(problem("Laserens USB-forbindelse blev afbrudt.")),
+                Ok(count) => self.buffer.extend_from_slice(&bytes[..count]),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                    ) =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(error),
+            }
+            if self.buffer.len() > 32768 {
+                return Err(problem("Controlleren sendte et uventet langt svar."));
+            }
+        }
+    }
+}
+
+impl Drop for Port {
+    fn drop(&mut self) {
+        let fd = self.file.as_raw_fd();
+        unsafe {
+            libc::tcsetattr(fd, libc::TCSANOW, &self.original);
+            libc::ioctl(fd, libc::TIOCNXCL);
+        }
+    }
+}
+
+fn parse_position(line: &str) -> Option<Position> {
+    let mut fields = line.strip_prefix('<')?.strip_suffix('>')?.split('|');
+    let state = fields.next()?.split(':').next()?.to_owned();
+    let mut machine = None;
+    let mut power = None;
+    for field in fields {
+        if let Some(raw) = field.strip_prefix("MPos:") {
+            let values: Vec<f64> = raw
+                .split(',')
+                .map(str::parse)
+                .collect::<Result<_, _>>()
+                .ok()?;
+            if values.len() >= 3 && values[..3].iter().all(|v| v.is_finite()) {
+                machine = Some([values[0], values[1], values[2]]);
+            }
+        }
+        if let Some(raw) = field.strip_prefix("FS:") {
+            power = raw
+                .split(',')
+                .nth(1)?
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite());
+        }
+    }
+    Some(Position {
+        state,
+        machine: machine?,
+        power: power?,
+        raw: line.into(),
+    })
+}
+
+fn check(result: libc::c_int) -> io::Result<()> {
+    if result < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+fn problem(message: impl Into<String>) -> io::Error {
+    io::Error::other(message.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn frame_uses_current_origin_and_rejects_all_motion_if_a_corner_is_outside() {
+        let design = crate::design::Design {
+            paths: vec![vec![[2.0, 3.0], [22.0, 13.0]]],
+            width: 22.0,
+            height: 13.0,
+        };
+        let area = ([3.0, 3.0], [807.0, 457.0]);
+        assert_eq!(
+            frame_targets([10.0, 20.0], &design, area).unwrap(),
+            [
+                [12.0, 23.0],
+                [32.0, 23.0],
+                [32.0, 33.0],
+                [12.0, 33.0],
+                [12.0, 23.0],
+                [10.0, 20.0]
+            ]
+        );
+        assert!(frame_targets([790.0, 20.0], &design, area).is_err());
+    }
+
+    #[test]
+    fn report_requires_machine_position_and_laser_output() {
+        let report = parse_position("<Idle|MPos:3.000,4.125,0.000|FS:0,0|Pn:Z0>").unwrap();
+        assert_eq!(report.machine, [3.0, 4.125, 0.0]);
+        assert_eq!(report.power, 0.0);
+        assert!(parse_position("<Idle|MPos:3,4,0>").is_none());
+        assert!(parse_position("<Idle|WPos:3,4,0|FS:0,0>").is_none());
+    }
+}
