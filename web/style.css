@@ -270,3 +270,7 @@ svg.mark { background: transparent; color: var(--accent-ink); fill: currentColor
 .preset-tools input { flex: 1 1 8rem; min-width: 0; min-height: 2.6rem; padding: .43rem .55rem; background: var(--white); border: 1px solid var(--line); border-radius: .51rem; }
 #laser-frame, #laser-frame-stop { margin-top: .35rem; }
 .update-box { margin: 0 0 .8rem; } .update-box button, #update-version { margin-right: .4rem; } #update-message { font-size: .82rem; }
+.preset-tools label { display: flex; align-items: center; gap: .3rem; font-size: .79rem; }
+.preset-tools input[type=number] { width: 4rem; }
+#laser-layer-list { margin: .4rem 0; padding-left: 1.3rem; font-size: .79rem; }
+#laser-layer-list:empty { display: none; }

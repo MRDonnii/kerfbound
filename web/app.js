@@ -133,6 +133,17 @@ function saveProject() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function parseLayer(value) {
+  if (!value) return null;
+  if (!['line', 'fill'].includes(value.mode) || !Number.isInteger(value.order) || value.order < 1 || value.order > 99 ||
+      !Number.isInteger(value.feed) || value.feed < 1 || value.feed > 10000 ||
+      !Number.isFinite(value.power) || value.power < 0 || value.power > 100 ||
+      !Number.isInteger(value.passes) || value.passes < 1 || value.passes > 10 ||
+      !Number.isFinite(value.interval) || value.interval < .1 || value.interval > 5) {
+    throw new Error('Laserlaget har ugyldige indstillinger.');
+  }
+  return { mode: value.mode, order: value.order, feed: value.feed, power: value.power, passes: value.passes, interval: value.interval };
+}
 function decodeProject(data) {
   const error = () => new Error('Projektfilen indeholder ugyldige data.');
   const range = (number, low, high) => Number.isFinite(number) && number >= low && number <= high;
@@ -162,7 +173,7 @@ function decodeProject(data) {
     used.add(item.id);
     return { id: item.id, label: item.label, size: item.size, x: item.x, y: item.y, angle: item.angle,
       mirror: item.mirror, text: text ? { format: 'text', text: text.text, family: text.family, bold: text.bold, italic: text.italic } : null,
-      base: { width, height, paths } };
+      base: { width, height, paths }, laser: parseLayer(item.laser) };
   });
   const measures = {};
   for (const id of projectNumbers) {
@@ -253,6 +264,7 @@ function inspector() {
   historyButtons();
   $('save-project').disabled = !elements.length;
   if (item) fillInspector(item);
+  if (typeof renderLayers === 'function') renderLayers();
 }
 function fillInspector(item) {
   $('width').value = roundMm(item.size);
@@ -511,10 +523,31 @@ async function importFile(file) {
   }
   try {
     const suffix = file.name.toLowerCase().split('.').pop();
-    if (!['svg', 'plt', 'hpgl', 'hpg'].includes(suffix)) {
-      throw new Error('Vælg en SVG-, PLT- eller HPGL-fil.');
+    if (!['svg', 'svgz', 'dxf', 'plt', 'hpgl', 'hpg'].includes(suffix)) {
+      throw new Error('Vælg en SVG-, SVGZ-, DXF-, PLT- eller HPGL-fil.');
     }
-    await source({ format: suffix === 'svg' ? 'svg' : 'hpgl', source: await file.text() }, file.name);
+    let content;
+    if (suffix === 'svgz') {
+      const reader = file.stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+      const decoder = new TextDecoder();
+      let size = 0;
+      content = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > 2_500_000) {
+          await reader.cancel();
+          throw new Error('SVGZ fylder mere end 2,5 MB efter udpakning.');
+        }
+        content += decoder.decode(value, { stream: true });
+      }
+      content += decoder.decode();
+    } else {
+      content = await file.text();
+    }
+    const format = suffix === 'dxf' ? 'dxf' : ['svg', 'svgz'].includes(suffix) ? 'svg' : 'hpgl';
+    await source({ format, source: content }, file.name);
   } catch (error) { feedback(error.message, true); }
 }
 
@@ -883,7 +916,7 @@ $('duplicate').addEventListener('click', () => {
     const x = item.x + outline.width + 4;
     addElement(item.base, item.label, sourceFormat,
       x + outline.width <= $('area_x').valueAsNumber ? { x, y: item.y } : { x: item.x, y: item.y + outline.height + 4 });
-    Object.assign(activeElement(), { size: item.size, angle: item.angle, mirror: item.mirror });
+    Object.assign(activeElement(), { size: item.size, angle: item.angle, mirror: item.mirror, laser: item.laser });
     inspector();
     rebuild();
   } catch (error) { feedback(error.message, true); }

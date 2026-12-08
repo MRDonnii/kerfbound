@@ -29,6 +29,33 @@ pub struct Export {
     paths: usize,
 }
 
+#[derive(Deserialize)]
+pub struct LayeredJob {
+    layers: Vec<Job>,
+}
+
+impl LayeredJob {
+    pub fn export(self, profile: &Profile) -> Result<Export, String> {
+        if self.layers.is_empty() || self.layers.len() > 50 {
+            return Err("Vælg mellem 1 og 50 laserlag.".into());
+        }
+        let mut gcode = String::new();
+        let mut paths = 0;
+        for (index, layer) in self.layers.into_iter().enumerate() {
+            let layer = layer
+                .export(profile)
+                .map_err(|error| format!("Lag {}. {error}", index + 1))?;
+            if gcode.len() + layer.gcode.len() > 8_000_000 {
+                return Err("Den færdige laserfil er for stor.".into());
+            }
+            writeln!(gcode, "; Layer {}", index + 1).unwrap();
+            gcode.push_str(&layer.gcode);
+            paths += layer.paths;
+        }
+        Ok(Export { gcode, paths })
+    }
+}
+
 impl Job {
     pub fn export(self, profile: &Profile) -> Result<Export, String> {
         let read = |key| {

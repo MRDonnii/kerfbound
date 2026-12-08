@@ -204,11 +204,16 @@ $('laser-export').addEventListener('submit', async event => {
   exportingLaser = true;
   updateLaserExport();
   try {
-    const result = await api('/api/laser/export', {
-      design, mode: $('laser-operation').value, feed: $('laser-feed').valueAsNumber,
-      power: $('laser-power').valueAsNumber, passes: $('laser-passes').valueAsNumber,
-      interval: $('laser-interval').valueAsNumber,
-    });
+    const common = currentLaserSettings();
+    const hasLayers = elements.some(item => item.laser);
+    const layers = hasLayers ? orderedLayers().map(item => {
+      const outlines = geometry(item);
+      return {
+        ...(item.laser || common),
+        design: { paths: outlines.paths, width: item.x + outlines.width, height: item.y + outlines.height },
+      };
+    }) : [{ ...common, design }];
+    const result = await api('/api/laser/export-layers', { layers });
     const url = URL.createObjectURL(new Blob([result.gcode], { type: 'text/plain' }));
     const link = document.createElement('a');
     link.href = url;
@@ -329,3 +334,46 @@ $('laser-remove-preset').addEventListener('click', () => {
   feedback('Materialeprofilen er fjernet.');
 });
 renderPresets();
+
+
+function currentLaserSettings() {
+  return parseLayer({
+    mode: $('laser-operation').value, order: $('laser-layer-order').valueAsNumber,
+    feed: $('laser-feed').valueAsNumber, power: $('laser-power').valueAsNumber,
+    passes: $('laser-passes').valueAsNumber, interval: $('laser-interval').valueAsNumber,
+  });
+}
+function orderedLayers() {
+  return [...elements].sort((a, b) => (a.laser?.order ?? 99) - (b.laser?.order ?? 99));
+}
+function renderLayers() {
+  const item = activeElement();
+  $('laser-assign-layer').disabled = !item;
+  $('laser-clear-layer').disabled = !item?.laser;
+  $('laser-layer-list').replaceChildren(...orderedLayers().filter(item => item.laser).map(item => {
+    const row = document.createElement('li');
+    const { order, mode, power, passes } = item.laser;
+    row.textContent = order + ' · ' + item.label + ' · ' + (mode === 'fill' ? 'Fyld' : 'Kontur') +
+      ' · ' + power + '% · ' + passes + ' gennemløb';
+    return row;
+  }));
+}
+$('laser-assign-layer').addEventListener('click', () => {
+  const item = activeElement();
+  if (!item) return;
+  try {
+    const layer = currentLaserSettings();
+    remember();
+    item.laser = layer;
+    storeDraft();
+    renderLayers();
+  } catch (failure) { feedback(failure.message, true); }
+});
+$('laser-clear-layer').addEventListener('click', () => {
+  const item = activeElement();
+  if (!item?.laser) return;
+  remember();
+  item.laser = null;
+  storeDraft();
+  renderLayers();
+});

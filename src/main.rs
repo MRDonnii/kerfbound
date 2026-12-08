@@ -234,6 +234,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/api/laser/frame/stop", post(laser_frame_stop))
         .route("/api/laser/export", post(export_laser_job))
+        .route("/api/laser/export-layers", post(export_laser_layers))
         .route("/api/laser/tools", get(tools_status))
         .route("/api/laser/tools/read", post(tools_read))
         .route("/api/laser/tools/{name}", post(tools_set))
@@ -571,6 +572,30 @@ async fn laser_frame_stop(State(app): State<App>) -> Result<StatusCode, ApiError
 async fn export_laser_job(
     State(app): State<App>,
     Json(job): Json<laser_export::Job>,
+) -> Result<Json<laser_export::Export>, ApiError> {
+    let profile = app
+        .0
+        .laser
+        .try_lock()
+        .map_err(|_| error(StatusCode::CONFLICT, "Laseren er optaget."))?
+        .profile
+        .clone()
+        .ok_or_else(|| error(StatusCode::CONFLICT, "Læs laserens konfiguration først."))?;
+    tokio::task::spawn_blocking(move || job.export(&profile))
+        .await
+        .map_err(|_| {
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Laserfilen kunne ikke behandles.",
+            )
+        })?
+        .map(Json)
+        .map_err(invalid)
+}
+
+async fn export_laser_layers(
+    State(app): State<App>,
+    Json(job): Json<laser_export::LayeredJob>,
 ) -> Result<Json<laser_export::Export>, ApiError> {
     let profile = app
         .0

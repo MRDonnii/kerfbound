@@ -110,7 +110,7 @@
           <button type="button" class="tab" data-tab="shape" aria-expanded="false" aria-controls="tab-shape">Figurer</button>
           <button type="button" class="tab" data-tab="trace" aria-expanded="false" aria-controls="tab-trace">Kontursporing</button>
         </div>
-        <div class="source" id="tab-file"><label class="drop" id="drop"><strong>Vælg eller slip en fil</strong><span>SVG, PLT, HPGL</span><input id="file" type="file" accept=".svg,.plt,.hpgl,.hpg"></label></div>
+        <div class="source" id="tab-file"><label class="drop" id="drop"><strong>Vælg eller slip en fil</strong><span>SVG, SVGZ, DXF, PLT, HPGL</span><input id="file" type="file" accept=".svg,.svgz,.dxf,.plt,.hpgl,.hpg"></label></div>
         <div class="source form" id="tab-text" hidden>
           <label>Tekst<textarea id="text" maxlength="800" rows="2" placeholder="Skriv din tekst"></textarea></label>
           <label>Skrifttype<select id="font"><option>Henter skrifttyper…</option></select></label>
@@ -179,6 +179,12 @@
               <label>Passeringer<input id="laser-passes" type="number" min="1" max="10" value="1" required></label>
               <label id="laser-interval-label" hidden>Linjeafstand (mm)<input id="laser-interval" type="number" min="0.1" max="5" step="any" value="0.2" required></label>
             </div>
+            <div class="preset-tools">
+              <label>Rækkefølge <input id="laser-layer-order" type="number" min="1" max="99" value="1" required></label>
+              <button type="button" class="secondary" id="laser-assign-layer" disabled>Anvend på valgt element</button>
+              <button type="button" class="secondary" id="laser-clear-layer" disabled>Brug fælles indstillinger</button>
+            </div>
+            <ol id="laser-layer-list" aria-label="Laserlag i kørselsrækkefølge"></ol>
             <p class="laser-note">Filen bruger laserens G54-arbejdsnulpunkt. Standardværdien for effekt er 0 %.</p>
             <button type="submit" class="primary" id="laser-export-button" disabled>Hent G-kode</button>
           </fieldset>

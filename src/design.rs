@@ -19,6 +19,9 @@ pub enum Input {
     Svg {
         source: String,
     },
+    Dxf {
+        source: String,
+    },
     Hpgl {
         source: String,
     },
@@ -41,6 +44,7 @@ impl Design {
         match input {
             Input::Svg { source } => svg(&source, fonts),
             Input::Hpgl { source } => hpgl(&source),
+            Input::Dxf { source } => dxf(&source),
             Input::Text {
                 text,
                 family,
@@ -411,5 +415,175 @@ fn remove_edge(
         if ends.is_empty() {
             edges.remove(&from);
         }
+    }
+}
+
+fn dxf(source: &str) -> Result<Design, String> {
+    let mut groups = Vec::new();
+    let mut lines = source.trim_start_matches('\u{feff}').lines();
+    while let Some(code) = lines.next() {
+        if code.trim().is_empty() && lines.clone().all(|line| line.trim().is_empty()) {
+            break;
+        }
+        let code: u16 = code
+            .trim()
+            .parse()
+            .map_err(|_| "Vælg en DXF i ASCII-format.")?;
+        let value = lines
+            .next()
+            .ok_or("DXF-filen slutter midt i et felt.")?
+            .trim();
+        groups.push((code, value));
+    }
+    let factor = match groups
+        .windows(2)
+        .find(|groups| groups[0] == (9, "$INSUNITS"))
+        .map(|groups| groups[1].1)
+    {
+        None | Some("0" | "4") => 1.0,
+        Some("1") => 25.4,
+        Some("2") => 304.8,
+        Some("5") => 10.0,
+        Some("6") => 1000.0,
+        _ => return Err("DXF-filen bruger en måleenhed, der endnu ikke understøttes.".into()),
+    };
+    let section = groups
+        .windows(2)
+        .position(|pair| pair == [(0, "SECTION"), (2, "ENTITIES")])
+        .ok_or("DXF-filen mangler ENTITIES.")?
+        + 2;
+    let mut index = section;
+    let mut paths = Vec::new();
+    let mut points = 0;
+    while let Some(&(0, kind)) = groups.get(index) {
+        if kind == "ENDSEC" {
+            break;
+        }
+        index += 1;
+        let length = groups[index..]
+            .iter()
+            .take_while(|(code, _)| *code != 0)
+            .count();
+        let data = &groups[index..index + length];
+        index += length;
+        let number = |code| {
+            data.iter()
+                .find(|(k, _)| *k == code)
+                .and_then(|(_, v)| v.parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+        };
+        if [30, 31, 38, 210, 220]
+            .into_iter()
+            .any(|key| number(key).is_some_and(|v| v != 0.0))
+            || number(230).is_some_and(|v| v != 1.0)
+        {
+            return Err("DXF-import kræver todimensionelle elementer i XY-planet.".into());
+        }
+        let field = |key| number(key).ok_or("DXF-elementet mangler en gyldig koordinat.");
+        let line = match kind {
+            "LINE" => vec![[field(10)?, field(20)?], [field(11)?, field(21)?]],
+            "CIRCLE" | "ARC" => {
+                let center = [field(10)?, field(20)?];
+                let radius = field(40)?;
+                if radius <= 0.0 {
+                    return Err("DXF-buen har en ugyldig radius.".into());
+                }
+                let closed = kind == "CIRCLE";
+                let (start, sweep) = if closed {
+                    (0.0, std::f64::consts::TAU)
+                } else {
+                    (
+                        field(50)?.to_radians(),
+                        (field(51)? - field(50)?).rem_euclid(360.0).to_radians(),
+                    )
+                };
+                let step = (1.0 - 0.03 / (radius * factor)).clamp(-1.0, 1.0).acos() * 2.0;
+                let count = (sweep / step).ceil().max(8.0) as usize;
+                if count >= MAX_POINTS {
+                    return Err("DXF-buen er for stor.".into());
+                }
+                let mut line: Vec<_> = (0..=count)
+                    .map(|i| {
+                        let theta = start + sweep * i as f64 / count as f64;
+                        [
+                            center[0] + radius * theta.cos(),
+                            center[1] + radius * theta.sin(),
+                        ]
+                    })
+                    .collect();
+                if closed {
+                    line[count] = line[0];
+                }
+                line
+            }
+            "LWPOLYLINE" => {
+                if data
+                    .iter()
+                    .any(|(code, value)| *code == 42 && value.parse::<f64>().ok() != Some(0.0))
+                {
+                    return Err(
+                        "DXF-polylinjen har buer. Eksportér buerne separat eller gem som SVG."
+                            .into(),
+                    );
+                }
+                let xs: Vec<_> = data
+                    .iter()
+                    .filter(|(code, _)| *code == 10)
+                    .map(|(_, value)| *value)
+                    .collect();
+                let ys: Vec<_> = data
+                    .iter()
+                    .filter(|(code, _)| *code == 20)
+                    .map(|(_, value)| *value)
+                    .collect();
+                if xs.len() != ys.len() {
+                    return Err("DXF-polylinjens koordinater mangler.".into());
+                }
+                let mut line = Vec::new();
+                for (x, y) in xs.into_iter().zip(ys) {
+                    let x = x
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|v| v.is_finite())
+                        .ok_or("Ugyldig X-koordinat.")?;
+                    let y = y
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|v| v.is_finite())
+                        .ok_or("Ugyldig Y-koordinat.")?;
+                    line.push([x, y]);
+                }
+                if (number(70).unwrap_or_default() as u16) & 1 == 1
+                    && let Some(first) = line.first().copied()
+                {
+                    line.push(first);
+                }
+                line
+            }
+            _ => {
+                return Err(format!(
+                    "DXF-elementet {kind} understøttes endnu ikke. Gem tegningen som en enkel 2D-DXF eller SVG."
+                ));
+            }
+        };
+        points += line.len();
+        if points > MAX_POINTS {
+            return Err("DXF-filen indeholder for mange punkter.".into());
+        }
+        paths.push(line);
+    }
+    normalize(paths, factor, false)
+}
+
+#[cfg(test)]
+mod dxf_tests {
+    use super::*;
+    #[test]
+    fn imports_dxf_dimensions_and_rejects_unknown_geometry() {
+        let source =
+            "0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n2\n20\n3\n11\n22\n21\n13\n0\nENDSEC\n0\nEOF\n";
+        let result = dxf(source).unwrap();
+        assert_eq!((result.width, result.height), (20.0, 10.0));
+        assert!(dxf(&source.replace("LINE", "INSERT")).is_err());
     }
 }
