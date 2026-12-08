@@ -227,6 +227,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/api/update", get(update_check).post(update_start))
         .route("/api/laser", get(laser_cached))
+        .route("/api/laser/status", get(laser_status))
         .route("/api/laser/read", post(laser_read))
         .route("/api/laser/home", post(laser_home))
         .route("/api/laser/jog", post(laser_jog))
@@ -482,6 +483,13 @@ async fn laser_cached(State(app): State<App>) -> Result<Json<LaserView>, ApiErro
         .try_lock()
         .map_err(|_| error(StatusCode::CONFLICT, "Laseren er optaget."))?;
     Ok(Json(app.laser_view(&device)))
+}
+
+async fn laser_status(State(app): State<App>) -> Result<Json<LaserView>, ApiError> {
+    if app.0.simulate || app.0.laser_port == app.0.port || !app.0.laser_port.exists() {
+        return laser_cached(State(app)).await;
+    }
+    laser_action(app, |device, path| device.status(path).map(|_| ()), false).await
 }
 
 async fn laser_read(State(app): State<App>) -> Result<Json<LaserView>, ApiError> {

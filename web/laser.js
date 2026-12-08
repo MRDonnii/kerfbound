@@ -9,6 +9,9 @@ let cameraShowing = false;
 let exportingLaser = false;
 let frameStatus = { active: false, stopping: false };
 let framePending = false;
+let monitoringLaser = false;
+let followingLaserRun = false;
+let autoOpenCamera = false;
 let dryTest = false;
 let activeWorkspaceView = 'design';
 const laserPanel = $('laser-panel');
@@ -126,6 +129,10 @@ async function refreshTools(read = true) {
 }
 
 function renderTools() {
+  if (autoOpenCamera && toolsView) {
+    autoOpenCamera = false;
+    if (toolsView.camera) showCamera(true);
+  }
   for (const key of ['exhaust', 'air']) {
     const relay = toolsView?.[key];
     const button = $(key + '-toggle');
@@ -155,8 +162,8 @@ async function toggleRelay(key) {
 
 function showCamera(show) {
   const img = $('laser-camera');
-  if (show) img.src = '/api/laser/camera';
-  else img.removeAttribute('src');
+  if (show && !cameraShowing) img.src = '/api/laser/camera?view=' + Date.now();
+  if (!show) img.removeAttribute('src');
   cameraShowing = show;
   img.hidden = !show;
   $('camera-state').hidden = show;
@@ -229,15 +236,14 @@ function updateFrame() {
 }
 
 async function refreshFrame() {
-  if (machineMode !== 'laser' && !framePending) return;
   try {
     const next = await api('/api/laser/frame');
     const wasRunning = frameStatus.active;
-    renderLive(next.live);
+    frameStatus.live = next.live;
     if (frameStatus.active !== next.active || frameStatus.stopping !== next.stopping) {
       frameStatus = next;
       renderLaser();
-      if (wasRunning && !next.active && !framePending) refreshLaser();
+      if (wasRunning && !next.active && !framePending) await refreshLaser();
     }
   } catch {}
 }
@@ -257,6 +263,7 @@ $('laser-dry').addEventListener('click', () => confirmLaserTest(true));
 $('laser-frame-dialog').addEventListener('close', async event => {
   if (event.currentTarget.returnValue !== 'start' || !design || !plan || $('laser-frame').disabled) return;
   framePending = true;
+  followLaserRun();
   $('laser-feedback').textContent = '';
   renderLaser();
   try {
@@ -280,7 +287,45 @@ $('laser-frame-stop').addEventListener('click', async () => {
     $('laser-feedback').textContent = error.message;
   }
 });
-setInterval(refreshFrame, 1000);
+function followLaserRun() {
+  const state = laserView?.position?.state;
+  const running = frameStatus.active || framePending || state === 'Run' ||
+    (followingLaserRun && ['Hold', 'Door'].includes(state));
+  if (!running || followingLaserRun) {
+    followingLaserRun = running;
+    return;
+  }
+  followingLaserRun = true;
+  switchMachine('laser');
+  workspaceView('machine');
+  if (toolsView?.camera) showCamera(true);
+  else {
+    autoOpenCamera = true;
+    refreshTools(false);
+  }
+}
+
+async function monitorLaser() {
+  if (monitoringLaser) return;
+  monitoringLaser = true;
+  try {
+    await refreshFrame();
+    if (machineMode === 'laser' && !laserPending && !framePending && !frameStatus.active) {
+      try {
+        const status = await api('/api/laser/status');
+        if (!laserPending && !framePending && !frameStatus.active) {
+          laserView = status;
+          renderLaser();
+        }
+      } catch {
+        // Keep the last reading when a controller operation holds the USB port.
+      }
+    }
+    followLaserRun();
+    if (!laserPanel.hidden) renderLive(frameStatus.active || framePending ? frameStatus.live : null);
+  } finally { monitoringLaser = false; }
+}
+setInterval(monitorLaser, 1000);
 
 const presetFields = ['laser-operation', 'laser-feed', 'laser-power', 'laser-passes', 'laser-interval'];
 let presets = [];
@@ -416,7 +461,10 @@ function workspaceView(view) {
   $('workspace').hidden = view !== 'design';
   $('jobs').hidden = machineMode !== 'vinyl' || !['design', 'jobs', 'machine'].includes(view);
   laserPanel.hidden = machineMode !== 'laser' || !['machine','jobs'].includes(view);
-  if (laserPanel.hidden && cameraShowing) showCamera(false);
+  if (laserPanel.hidden) {
+    autoOpenCamera = false;
+    if (cameraShowing) showCamera(false);
+  }
   if (view === 'design') draw();
 }
 for (const button of document.querySelectorAll('[data-view]')) button.addEventListener('click', () => workspaceView(button.dataset.view));
