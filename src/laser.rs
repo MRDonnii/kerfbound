@@ -166,9 +166,8 @@ impl Session {
         let start = [pos.machine[0], pos.machine[1]];
         let area = self.motion_area()?;
         let targets = if dry {
-            let mut points = design
-                .paths
-                .iter()
+            let mut points = crate::laser_export::contour_route(&design.paths)
+                .into_iter()
                 .flatten()
                 .map(|p| [start[0] + p[0], start[1] + p[1]])
                 .collect::<Vec<_>>();
