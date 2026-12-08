@@ -709,6 +709,13 @@ function jobs(status) {
   }
 }
 
+function setConnection(id, machine, state) {
+  const labels = { online: 'USB tilsluttet', offline: 'Frakoblet', simulated: 'Simulation', unknown: 'Status ukendt' };
+  const badge = $(id);
+  badge.dataset.state = state;
+  badge.lastElementChild.textContent = machine + ' · ' + labels[state];
+}
+
 async function refreshStatus() {
   const request = ++statusRequest;
   try {
@@ -716,16 +723,14 @@ async function refreshStatus() {
     if (request !== statusRequest) return;
     if (!status) throw new Error('API mangler');
     statusReady = true;
-    $('connection').classList.toggle('online', status.connected || status.simulated);
-    $('connection').lastElementChild.textContent = status.simulated ? 'Vinyl · Simulation' : (status.connected ? 'Vinyl · USB' : 'Vinyl · Frakoblet');
-    $('laser-connection').classList.toggle('online', status.laser_connected);
-    $('laser-connection').lastElementChild.textContent = status.laser_connected ? 'Laser · USB' : 'Laser · Frakoblet';
+    setConnection('connection', 'Vinyl', status.simulated ? 'simulated' : status.connected ? 'online' : 'offline');
+    setConnection('laser-connection', 'Laser', status.laser_connected ? 'online' : 'offline');
     jobs(status);
   } catch {
     if (request !== statusRequest) return;
     statusReady = false;
-    $('connection').classList.remove('online');
-    $('connection').lastElementChild.textContent = 'Styring ikke tilgængelig';
+    setConnection('connection', 'Vinyl', 'unknown');
+    setConnection('laser-connection', 'Laser', 'unknown');
   }
   setActions();
 }

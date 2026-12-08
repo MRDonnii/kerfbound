@@ -37,7 +37,6 @@ function switchMachine(mode) {
   document.documentElement.dataset.machine = mode;
   $('mode-vinyl').setAttribute('aria-pressed', String(mode === 'vinyl'));
   $('mode-laser').setAttribute('aria-pressed', String(mode === 'laser'));
-  laserPanel.hidden = mode !== 'laser';
   if (mode === 'laser') {
     refreshLaser();
     refreshFrame();
@@ -444,14 +443,33 @@ $('setup-form').addEventListener('submit', async event => {
   button.disabled = true;
   try {
     toolsView = await api('/api/laser/setup', {
-      key: $('setup-key').value, token: $('setup-token').value, camera: $('setup-camera').value.trim(),
-      remove_camera: $('setup-remove-camera').checked, air: unit('air'), exhaust: unit('exhaust'),
+      key: $('setup-key').value, token: $('setup-token').value, air: unit('air'), exhaust: unit('exhaust'),
     });
-    $('setup-status').textContent = 'Opsætningen er gemt. Åbn Maskinstyring for at læse relæstatus eller vise kameraet.';
+    $('setup-status').textContent = 'Relæerne er gemt.';
     $('setup-form').reset();
     renderTools();
   } catch (failure) { $('setup-status').textContent = failure.message; }
   finally { $('setup-key').value = ''; button.disabled = false; }
+});
+
+$('camera-setup-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const camera = $('setup-camera').value.trim();
+  const removeCamera = $('setup-remove-camera').checked;
+  const message = $('camera-setup-status');
+  if (!camera && !removeCamera) {
+    message.textContent = 'Indtast kameraets RTSP/RTSPS-adresse.';
+    return;
+  }
+  const button = event.submitter;
+  button.disabled = true;
+  try {
+    toolsView = await api('/api/laser/setup', { camera, remove_camera: removeCamera });
+    message.textContent = removeCamera ? 'Kameraet er frakoblet.' : 'Kameraet er gemt. Åbn Maskinstyring for at vise livebilledet.';
+    event.target.reset();
+    renderTools();
+  } catch (failure) { message.textContent = failure.message; }
+  finally { button.disabled = false; }
 });
 
 function syncSetupFields() {
@@ -466,11 +484,12 @@ function syncSetupFields() {
     usesHomeAssistant ||= via === 'home_assistant';
   }
   $('setup-token').closest('label').hidden = !usesHomeAssistant;
-  $('setup-camera').disabled = $('setup-remove-camera').checked;
 }
-for (const id of ['setup-air-via','setup-exhaust-via','setup-remove-camera']) $(id).addEventListener('change', syncSetupFields);
+for (const id of ['setup-air-via','setup-exhaust-via']) $(id).addEventListener('change', syncSetupFields);
 $('setup-form').addEventListener('reset', () => queueMicrotask(syncSetupFields));
 syncSetupFields();
+$('setup-remove-camera').addEventListener('change', event => { $('setup-camera').disabled = event.target.checked; });
+$('camera-setup-form').addEventListener('reset', () => { $('setup-camera').disabled = false; });
 
 function laserProgram() {
     const common = currentLaserSettings();

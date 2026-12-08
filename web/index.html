@@ -16,8 +16,8 @@
       <div class="sidebar-brand"><a class="brand" href="/" aria-label="Kerfbound forside"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect x="1" y="1" width="62" height="62" rx="15" class="mark-tile"/><path d="M19 48V16m26 1L19 37m13-10 15 21" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="19" cy="48" r="4.7"/><circle cx="45" cy="17" r="4.7"/><circle cx="47" cy="48" r="4.7"/></svg><strong>Kerfbound</strong></a><button id="nav-toggle" type="button" class="nav-toggle" aria-controls="app-navigation" aria-expanded="false">Menu</button></div>
       <nav class="menu-bar" id="app-navigation" aria-label="Programmenu">
         <button type="button" data-view="design" aria-current="page"><span class="nav-icon" aria-hidden="true">▧</span>Arbejdsflade</button>
-        <button type="button" data-view="machine" class="laser-only"><span class="nav-icon" aria-hidden="true">⌖</span>Maskinstyring</button>
-        <button type="button" data-view="jobs" class="vinyl-only"><span class="nav-icon" aria-hidden="true">≡</span>Jobkø</button>
+        <button type="button" data-view="machine"><span class="nav-icon" aria-hidden="true">⌖</span>Maskinstyring</button>
+        <button type="button" data-view="jobs"><span class="nav-icon" aria-hidden="true">≡</span>Jobkø</button>
         <div class="nav-divider"></div>
         <details><summary>Fil</summary><div class="menu-items">
         <label class="project-open">Åbn projekt…<input id="project-file" type="file" accept=".kerfbound,application/json"></label>
@@ -57,10 +57,14 @@
             <fieldset><legend>Air assist</legend><label>Forbindelse<select id="setup-air-via"><option value="">Behold</option><option value="shelly">Shelly · lokal IP</option><option value="home_assistant">Home Assistant</option><option value="remove">Frakobl</option></select></label><label>IP-adresse eller HA-adresse<input id="setup-air-url" type="text"></label><label>Shelly-kanal<input id="setup-air-channel" type="number" min="0" max="15" value="0"></label><label>HA-entitet<input id="setup-air-entity" type="text" placeholder="switch.air_assist"></label></fieldset>
           </div>
           <label>Home Assistant-token<input id="setup-token" type="password" autocomplete="off"></label>
+          <label>Kerfbound-nøgle til relæopsætning<input id="setup-key" type="password" autocomplete="off" required></label>
+          <button type="submit" class="primary">Gem relæer</button><p id="setup-status" aria-live="polite"></p>
+        </form>
+        <form id="camera-setup-form">
+          <h3>Værkstedskamera</h3>
           <label>UniFi-kameraets RTSP/RTSPS-adresse<input id="setup-camera" type="password" autocomplete="off"></label>
           <label class="check"><input id="setup-remove-camera" type="checkbox"> Frakobl kamera</label>
-          <label>Opsætningsnøgle<input id="setup-key" type="password" autocomplete="off" required></label>
-          <button type="submit" class="primary">Gem opsætning</button><p id="setup-status" aria-live="polite"></p>
+          <button type="submit" class="primary">Gem kamera</button><p id="camera-setup-status" aria-live="polite"></p>
         </form>
       </div>
     </section>

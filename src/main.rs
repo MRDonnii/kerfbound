@@ -720,7 +720,8 @@ impl From<&peripherals::Tools> for ToolsView {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(default)]
 struct SetupChange {
     key: String,
     token: String,
@@ -730,7 +731,8 @@ struct SetupChange {
     exhaust: RelayChange,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(default)]
 struct RelayChange {
     via: String,
     url: String,
@@ -792,17 +794,19 @@ async fn save_laser_setup(
     Json(change): Json<SetupChange>,
 ) -> Result<Json<ToolsView>, ApiError> {
     use std::os::unix::fs::OpenOptionsExt;
-    let key = env::var("KERFBOUND_SETUP_KEY")
-        .ok()
-        .filter(|key| !key.is_empty())
-        .ok_or_else(|| {
-            error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Opsætningsnøglen er ikke indstillet på Pi’en.",
-            )
-        })?;
-    if change.key != key {
-        return Err(error(StatusCode::FORBIDDEN, "Forkert opsætningsnøgle."));
+    if !change.air.via.is_empty() || !change.exhaust.via.is_empty() {
+        let key = env::var("KERFBOUND_SETUP_KEY")
+            .ok()
+            .filter(|key| !key.is_empty())
+            .ok_or_else(|| {
+                error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Opsætningsnøglen er ikke indstillet på Pi’en.",
+                )
+            })?;
+        if change.key != key {
+            return Err(error(StatusCode::FORBIDDEN, "Forkert opsætningsnøgle."));
+        }
     }
     let mut tools = app
         .0

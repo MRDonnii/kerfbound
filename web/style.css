@@ -26,8 +26,8 @@ button:disabled, fieldset:disabled { opacity: .46; cursor: default; }
 .brand { display: flex; gap: .7rem; align-items: center; text-decoration: none; font-size: 1.16rem; letter-spacing: -.025em; }
 .mark { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: .55rem; background: var(--accent); color: var(--deep); font-weight: 850; font-size: 1rem; }
 .connection { display: flex; align-items: center; gap: .55rem; padding: .35rem .65rem; border: 1px solid var(--title-border); border-radius: 2rem; font-size: .79rem; white-space: nowrap; }
-.connection i, .legend { width: .56rem; height: .56rem; background: #e4ba70; display: inline-block; border-radius: 50%; flex: none; }
-.connection.online i, .legend { background: var(--accent); }
+.connection i, .legend { width: .56rem; height: .56rem; background: #78838e; display: inline-block; border-radius: 50%; flex: none; }
+.legend { background: var(--accent); }
 main { padding: clamp(1.25rem, 3vw, 2.45rem) 0 4rem; }
 .page-title, .panel-head { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
 .page-title { margin-bottom: 1.25rem; }
@@ -322,7 +322,12 @@ main { padding-top:1.2rem; }
 .workspace-controls .machine-tabs button { min-height:2rem; border-color:transparent; background:transparent; }
 .workspace-controls .machine-tabs button[aria-pressed=true] { background:var(--white); border-color:var(--line); box-shadow:none; }
 .top-status .connection { border-color:var(--line); background:var(--white); }
-.top-status .connection.online i { background:var(--highlight); }
+.connection[data-state="online"] i { background: #16834b; }
+.connection[data-state="offline"] i { background: #c53842; }
+.connection[data-state="simulated"] i { background: #a56a11; }
+:root[data-theme="dark"] .connection[data-state="online"] i { background: #53d689; }
+:root[data-theme="dark"] .connection[data-state="offline"] i { background: #ff717b; }
+:root[data-theme="dark"] .connection[data-state="simulated"] i { background: #f3bb59; }
 .workspace .drawing { height:clamp(26rem,67vh,55rem); }
 .workspace .stage .panel-head { background:color-mix(in srgb,var(--white) 88%,var(--soft)); }
 .setup-body { max-width:76rem; }
