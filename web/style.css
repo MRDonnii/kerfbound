@@ -345,3 +345,11 @@ main { padding-top:1.2rem; }
   .workspace { grid-template-columns:minmax(0,1fr); }
   .workspace .drawing { height:clamp(15rem,48vh,28rem); }
 }
+.top-status { display:flex; flex-wrap:wrap; gap:.3rem; }
+.live-stage { padding:.85rem 1rem; border-bottom:1px solid var(--line); display:grid; grid-template-columns: minmax(9rem,1fr) 3fr; align-items:center; gap:1rem; }
+.live-stage h3 { margin:.1rem 0; font-size:.9rem; }
+#live-progress,#simulation-readout { font-size:.82rem; color:var(--muted); font-variant-numeric:tabular-nums; }
+#live-canvas,#simulation-canvas { width:100%; display:block; height:12rem; border-radius:.6rem; background:var(--mat); }
+#simulation-dialog { width:min(48rem,calc(100% - 1.2rem)); }
+#simulation-canvas { height:min(50vh,24rem); margin:.6rem 0; }
+@media(max-width:600px){ .live-stage{grid-template-columns:1fr;gap:.45rem}.top-status{gap:.2rem} }

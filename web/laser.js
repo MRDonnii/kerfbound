@@ -9,6 +9,8 @@ let cameraShowing = false;
 let exportingLaser = false;
 let frameStatus = { active: false, stopping: false };
 let framePending = false;
+let dryTest = false;
+let activeWorkspaceView = 'design';
 const laserPanel = $('laser-panel');
 const jogButtons = Array.from(laserPanel.querySelectorAll('[data-jog]'));
 const coordinates = new Intl.NumberFormat('da', { maximumFractionDigits: 3 });
@@ -46,6 +48,7 @@ function switchMachine(mode) {
   if (mode === 'vinyl' && incoming) applyProjectSettings(incoming.settings);
   inspector();
   rebuild(false);
+  workspaceView(activeWorkspaceView);
 }
 
 function shown(value) {
@@ -204,16 +207,7 @@ $('laser-export').addEventListener('submit', async event => {
   exportingLaser = true;
   updateLaserExport();
   try {
-    const common = currentLaserSettings();
-    const hasLayers = elements.some(item => item.laser);
-    const layers = hasLayers ? orderedLayers().map(item => {
-      const outlines = geometry(item);
-      return {
-        ...(item.laser || common),
-        design: { paths: outlines.paths, width: item.x + outlines.width, height: item.y + outlines.height },
-      };
-    }) : [{ ...common, design }];
-    const result = await api('/api/laser/export-layers', { layers });
+    const result = await laserProgram();
     const url = URL.createObjectURL(new Blob([result.gcode], { type: 'text/plain' }));
     const link = document.createElement('a');
     link.href = url;
@@ -230,6 +224,7 @@ $('laser-export').addEventListener('submit', async event => {
 function updateFrame() {
   $('laser-frame').disabled = machineMode !== 'laser' || !plan || !laserView?.homed ||
     laserView.position?.state !== 'Idle' || laserPending || framePending || frameStatus.active;
+  $('laser-dry').disabled = $('laser-frame').disabled;
   $('laser-frame-stop').hidden = !(frameStatus.active || framePending);
   $('laser-frame-stop').disabled = !frameStatus.active || frameStatus.stopping;
 }
@@ -239,6 +234,7 @@ async function refreshFrame() {
   try {
     const next = await api('/api/laser/frame');
     const wasRunning = frameStatus.active;
+    renderLive(next.live);
     if (frameStatus.active !== next.active || frameStatus.stopping !== next.stopping) {
       frameStatus = next;
       renderLaser();
@@ -247,20 +243,27 @@ async function refreshFrame() {
   } catch {}
 }
 
-$('laser-frame').addEventListener('click', () => {
-  const confirm = $('laser-frame-dialog');
-  confirm.returnValue = 'cancel';
-  confirm.showModal();
-});
+function confirmLaserTest(dry) {
+  dryTest = dry;
+  const dialog = $('laser-frame-dialog');
+  $('laser-test-title').textContent = dry ? 'Start laserens tørtest' : 'Start laserens rammetest';
+  $('laser-test-description').textContent = 'Hovedets aktuelle position bruges som testens nulpunkt. ' +
+    (dry ? 'Hovedet følger designets baner' : 'Hovedet følger designets ydermål') +
+    ' med laserudgangen på nul og vender tilbage til start.';
+  dialog.returnValue = 'cancel';
+  dialog.showModal();
+}
+$('laser-frame').addEventListener('click', () => confirmLaserTest(false));
+$('laser-dry').addEventListener('click', () => confirmLaserTest(true));
 $('laser-frame-dialog').addEventListener('close', async event => {
   if (event.currentTarget.returnValue !== 'start' || !design || !plan || $('laser-frame').disabled) return;
   framePending = true;
   $('laser-feedback').textContent = '';
   renderLaser();
   try {
-    const result = await api('/api/laser/frame', design);
+    const result = await api('/api/laser/frame', { ...design, dry: dryTest });
     laserView = result.laser;
-    $('laser-feedback').textContent = result.stopped ? 'Rammetesten er stoppet.' : 'Rammetesten er færdig. Hovedet er tilbage ved start.';
+    $('laser-feedback').textContent = result.stopped ? 'Testen er stoppet.' : 'Testen er færdig. Hovedet er tilbage ved start.';
   } catch (error) {
     $('laser-feedback').textContent = error.message;
   } finally {
@@ -404,7 +407,7 @@ document.addEventListener('keydown', event => {
 function workspaceView(view) {
   closeMenus();
   mobileNavigation(false);
-  if (view === 'machine' && machineMode === 'vinyl') view = 'jobs';
+  activeWorkspaceView = view;
   $('workspace-title').textContent = { design: 'Arbejdsflade', machine: 'Maskinstyring', jobs: 'Jobkø', setup: 'Opsætning' }[view];
   for (const button of document.querySelectorAll('.menu-bar [data-view]')) {
     if (button.dataset.view === view) button.setAttribute('aria-current', 'page');
@@ -412,8 +415,8 @@ function workspaceView(view) {
   }
   $('setup-panel').hidden = view !== 'setup';
   $('workspace').hidden = view !== 'design';
-  $('jobs').hidden = machineMode !== 'vinyl' || !['design', 'jobs'].includes(view);
-  laserPanel.hidden = machineMode !== 'laser' || view !== 'machine';
+  $('jobs').hidden = machineMode !== 'vinyl' || !['design', 'jobs', 'machine'].includes(view);
+  laserPanel.hidden = machineMode !== 'laser' || !['machine','jobs'].includes(view);
   if (laserPanel.hidden && cameraShowing) showCamera(false);
   if (view === 'design') draw();
 }
@@ -429,8 +432,7 @@ document.querySelector('[data-import-menu]').addEventListener('click', () => {
 });
 $('project-file').addEventListener('change', () => workspaceView('design'));
 $('save-project').addEventListener('click', () => closeMenus());
-$('mode-vinyl').addEventListener('click', () => workspaceView('design'));
-$('mode-laser').addEventListener('click', () => workspaceView('machine'));
+
 
 $('setup-form').addEventListener('submit', async event => {
   event.preventDefault();
@@ -469,3 +471,181 @@ function syncSetupFields() {
 for (const id of ['setup-air-via','setup-exhaust-via','setup-remove-camera']) $(id).addEventListener('change', syncSetupFields);
 $('setup-form').addEventListener('reset', () => queueMicrotask(syncSetupFields));
 syncSetupFields();
+
+function laserProgram() {
+    const common = currentLaserSettings();
+    const hasLayers = elements.some(item => item.laser);
+    const layers = hasLayers ? orderedLayers().map(item => {
+      const outlines = geometry(item);
+      return {
+        ...(item.laser || common),
+        design: { paths: outlines.paths, width: item.x + outlines.width, height: item.y + outlines.height },
+      };
+    }) : [{ ...common, design }];
+    return api('/api/laser/export-layers', { layers });
+}
+
+function drawingContext(canvas, bounds) {
+  const box = canvas.getBoundingClientRect();
+  if (!box.width || !box.height) return null;
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  canvas.width = box.width * dpr;
+  canvas.height = box.height * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+  const scale = Math.min((box.width - 26) / Math.max(1, bounds[0]), (box.height - 26) / Math.max(1, bounds[1]));
+  const x = (box.width - bounds[0] * scale) / 2;
+  const y = (box.height + bounds[1] * scale) / 2;
+  const theme = getComputedStyle(document.documentElement);
+  const color = key => theme.getPropertyValue(key).trim();
+  ctx.fillStyle = color('--board');
+  ctx.fillRect(x, y - bounds[1] * scale, bounds[0] * scale, bounds[1] * scale);
+  ctx.strokeStyle = color('--grid');
+  ctx.strokeRect(x, y - bounds[1] * scale, bounds[0] * scale, bounds[1] * scale);
+  return { ctx, project: p => [x + p[0] * scale, y - p[1] * scale], color };
+}
+
+function strokeSegment(ctx, project, from, to) {
+  ctx.moveTo(...project(from));
+  ctx.lineTo(...project(to));
+}
+
+function renderLive(live) {
+  const pos = live?.position || laserView?.position?.machine;
+  const label = $('live-progress');
+  label.textContent = pos ? 'X ' + shown(pos[0]) + ' · Y ' + shown(pos[1]) + ' mm' : 'Afventer controllerposition';
+  if (live?.total) label.textContent += ' · ' + live.completed + ' / ' + live.total + ' punkter';
+  const limits = laserView?.profile?.settings;
+  const surface = drawingContext($('live-canvas'), [limits?.[130] || 810, limits?.[131] || 460]);
+  if (!surface || !pos) return;
+  const { ctx, project, color } = surface;
+  ctx.strokeStyle = color('--cut');
+  ctx.beginPath();
+  const trail = live?.trail || [];
+  for (let i = 1; i < trail.length; i++) strokeSegment(ctx, project, trail[i - 1], trail[i]);
+  ctx.stroke();
+  ctx.fillStyle = color('--highlight');
+  ctx.beginPath();
+  ctx.arc(...project(pos), 5, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function vinylMoves(current) {
+  const moves = [];
+  let from = [0, 0];
+  const move = (to, engaged) => {
+    moves.push({ from, to, engaged, speed: 30 });
+    from = to;
+  };
+  for (const line of current.paths) {
+    for (const [index, raw] of line.entries()) move(raw.map(value => Math.round(value * 40) / 40), index > 0);
+  }
+  if (current.return_to_origin) move([0, 0], false);
+  return moves;
+}
+
+function laserMoves(gcode) {
+  let from = [0, 0], power = 0, feed = 600;
+  const moves = [];
+  for (const line of gcode.split('\n')) {
+    if (line === 'M5' || line === 'M4 S0') power = 0;
+    const match = /^G([01]) X(-?[0-9.]+) Y(-?[0-9.]+)(?: F([0-9.]+) S([0-9.]+))?$/.exec(line);
+    if (!match) continue;
+    const [, mode, x, y, nextFeed, nextPower] = match;
+    if (nextFeed) { feed = Number(nextFeed); power = Number(nextPower); }
+    const to = [Number(x), Number(y)];
+    moves.push({ from, to, engaged: mode === '1' && power > 0, speed: mode === '1' ? feed / 60 : 30 });
+    from = to;
+  }
+  return moves;
+}
+
+let simulation;
+let animationId;
+function paintSimulation() {
+  if (!simulation) return;
+  const state = simulation;
+  const surface = drawingContext($('simulation-canvas'), state.bounds);
+  if (!surface) return;
+  const { ctx, project, color } = surface;
+  for (const engaged of [false, true]) {
+    ctx.strokeStyle = color(engaged ? '--ruler' : '--grid');
+    ctx.globalAlpha = engaged ? .48 : .65;
+    ctx.beginPath();
+    for (const move of state.moves) if (move.engaged === engaged) strokeSegment(ctx, project, move.from, move.to);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  let head = [0, 0];
+  const time = state.cursor * state.length;
+  ctx.strokeStyle = color('--cut');
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (const move of state.moves) {
+    if (time < move.start) break;
+    const fraction = Math.min(1, (time - move.start) / Math.max(.001, move.end - move.start));
+    head = move.from.map((value, axis) => value + (move.to[axis] - value) * fraction);
+    strokeSegment(ctx, project, move.from, head);
+  }
+  ctx.stroke();
+  ctx.fillStyle = color('--highlight');
+  ctx.beginPath();
+  ctx.arc(...project(head), 4, 0, Math.PI * 2);
+  ctx.fill();
+  $('simulation-seek').value = Math.round(state.cursor * 1000);
+  $('simulation-readout').textContent = Math.round(state.cursor * 100) + ' % · X ' + shown(head[0]) + ' · Y ' + shown(head[1]) + ' mm';
+}
+
+function simulateTick(now) {
+  if (!simulation?.playing) return;
+  const state = simulation;
+  if (!state.previous) state.previous = now;
+  state.cursor = Math.min(1, state.cursor + (now - state.previous) / (1000 * state.playTime));
+  state.previous = now;
+  paintSimulation();
+  if (state.cursor === 1) {
+    state.playing = false;
+    $('simulation-play').textContent = 'Afspil igen';
+  } else animationId = requestAnimationFrame(simulateTick);
+}
+
+$('simulate-job').addEventListener('click', async () => {
+  if (!plan) return;
+  const button = $('simulate-job');
+  button.disabled = true;
+  try {
+    const current = plan;
+    const moves = machineMode === 'laser' ? laserMoves((await laserProgram()).gcode) : vinylMoves(current);
+    if (!moves.length) throw new Error('Jobbet har ingen bane at vise.');
+    let length = 0;
+    let bounds = [1, 1];
+    for (const move of moves) {
+      move.start = length;
+      length += Math.hypot(move.to[0] - move.from[0], move.to[1] - move.from[1]) / move.speed;
+      move.end = length;
+      bounds = bounds.map((value, axis) => Math.max(value, move.to[axis] * 1.05));
+    }
+    simulation = { moves, length, bounds, cursor: 0, playing: false, playTime: Math.min(22, Math.max(4, length)) };
+    $('simulation-play').textContent = 'Afspil';
+    $('simulation-dialog').showModal();
+    paintSimulation();
+  } catch (error) { feedback(error.message, true); }
+  finally { button.disabled = !plan; }
+});
+$('simulation-play').addEventListener('click', () => {
+  if (!simulation) return;
+  if (simulation.cursor >= 1) simulation.cursor = 0;
+  simulation.playing = !simulation.playing;
+  simulation.previous = null;
+  $('simulation-play').textContent = simulation.playing ? 'Pause' : 'Afspil';
+  if (simulation.playing) animationId = requestAnimationFrame(simulateTick);
+  else cancelAnimationFrame(animationId);
+});
+$('simulation-seek').addEventListener('input', event => {
+  if (!simulation) return;
+  simulation.cursor = event.target.valueAsNumber / 1000;
+  paintSimulation();
+});
+$('simulation-close').addEventListener('click', () => $('simulation-dialog').close());
+$('simulation-dialog').addEventListener('close', () => { cancelAnimationFrame(animationId); simulation = null; });
+new ResizeObserver(paintSimulation).observe($('simulation-canvas'));

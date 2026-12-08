@@ -452,6 +452,7 @@ function setActions() {
   $('add-frame').disabled = disabled;
   $('add-dry').disabled = disabled;
   $('add-cut').disabled = disabled;
+  $('simulate-job').disabled = !plan;
   if (typeof updateLaserExport === 'function') updateLaserExport();
   if (typeof updateFrame === 'function') updateFrame();
 }
@@ -716,7 +717,9 @@ async function refreshStatus() {
     if (!status) throw new Error('API mangler');
     statusReady = true;
     $('connection').classList.toggle('online', status.connected || status.simulated);
-    $('connection').lastElementChild.textContent = status.simulated ? 'Simulation' : (status.connected ? 'Megacut · USB' : 'Megacut · USB frakoblet');
+    $('connection').lastElementChild.textContent = status.simulated ? 'Vinyl · Simulation' : (status.connected ? 'Vinyl · USB' : 'Vinyl · Frakoblet');
+    $('laser-connection').classList.toggle('online', status.laser_connected);
+    $('laser-connection').lastElementChild.textContent = status.laser_connected ? 'Laser · USB' : 'Laser · Frakoblet';
     jobs(status);
   } catch {
     if (request !== statusRequest) return;

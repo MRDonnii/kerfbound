@@ -38,7 +38,7 @@
         <div class="workspace-controls"><div class="machine-tabs" role="group" aria-label="Vælg maskine">
           <button id="mode-vinyl" class="secondary" type="button" aria-pressed="true">Vinyl</button>
           <button id="mode-laser" class="secondary" type="button" aria-pressed="false">Laser</button>
-        </div><div class="top-status"><span class="connection" id="connection"><i></i><span>Forhåndsvisning</span></span></div></div>
+        </div><div class="top-status" aria-label="USB-forbindelser"><span class="connection" id="connection"><i></i><span>Vinyl · –</span></span><span class="connection" id="laser-connection"><i></i><span>Laser · –</span></span></div></div>
       </header>
     <section class="panel setup-panel" id="setup-panel" hidden>
       <div class="panel-head"><h2>Opsætning</h2></div>
@@ -66,6 +66,7 @@
     </section>
     <section class="panel laser-panel" id="laser-panel" aria-labelledby="laser-heading" hidden>
       <div class="panel-head"><h2 id="laser-heading">M81 · Laserstyring</h2><output id="laser-status">–</output></div>
+      <div class="live-stage"><div><h3>Livebane</h3><p id="live-progress" aria-live="polite"></p></div><canvas id="live-canvas" aria-label="Laserens rapporterede position og bane"></canvas></div>
       <div class="laser-grid">
         <section>
           <h3>Flyt hovedet</h3>
@@ -84,7 +85,7 @@
           <p id="laser-feedback" aria-live="polite"></p>
           <div class="laser-actions">
             <button type="button" class="secondary" id="laser-frame" disabled>Kør rammetest</button>
-            <button type="button" class="danger" id="laser-frame-stop" hidden>Stop rammetest</button>
+            <button type="button" class="secondary" id="laser-dry" disabled>Kør tørtest</button><button type="button" class="danger" id="laser-frame-stop" hidden>Stop rammetest</button>
           </div>
         </section>
         <section>
@@ -110,7 +111,7 @@
     <div class="workspace" id="workspace">
       <section class="panel stage" aria-labelledby="preview-title">
         <div class="panel-head"><h2 id="preview-title">Forhåndsvisning</h2><output id="dimensions">–</output></div>
-        <div class="tools" aria-label="Værktøjer til arbejdsfladen">
+        <div class="tools" aria-label="Værktøjer til arbejdsfladen"><button type="button" id="simulate-job" class="secondary" disabled>Simulér job</button>
           <button type="button" class="secondary" id="place-text" aria-pressed="false">Tekst på pladen</button>
           <button type="button" class="secondary" id="edit-text" disabled>Redigér tekst</button>
           <button type="button" class="secondary" id="duplicate" disabled>Duplikér</button>
@@ -227,11 +228,18 @@
     </section>
     </main>
   </div>
+  <dialog id="simulation-dialog" aria-labelledby="simulation-title">
+    <h2 id="simulation-title">Jobsimulering</h2>
+    <canvas id="simulation-canvas" aria-label="Planlagte værktøjsbevægelser"></canvas>
+    <p id="simulation-readout" aria-live="off"></p>
+    <label>Fremdrift<input id="simulation-seek" type="range" min="0" max="1000" value="0" aria-label="Fremdrift"></label>
+    <div class="actions"><button type="button" class="primary" id="simulation-play">Afspil</button><button type="button" class="secondary" id="simulation-close">Luk</button></div>
+  </dialog>
   <dialog id="laser-frame-dialog">
     <form method="dialog">
-      <h2>Start laserens rammetest</h2>
-      <p>Hovedets aktuelle position bruges som testens nulpunkt. Laseren følger designets ydermål med udgangen slukket og vender tilbage til startpositionen.</p>
-      <div class="actions"><button class="secondary" value="cancel">Tilbage</button><button class="primary" value="start">Start rammetest</button></div>
+      <h2 id="laser-test-title">Start laserens rammetest</h2>
+      <p id="laser-test-description">Hovedets aktuelle position bruges som testens nulpunkt. Laseren følger designets ydermål med udgangen slukket og vender tilbage til startpositionen.</p>
+      <div class="actions"><button class="secondary" value="cancel">Tilbage</button><button class="primary" value="start">Start test</button></div>
     </form>
   </dialog>
   <dialog id="start-dialog">

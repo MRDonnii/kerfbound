@@ -152,7 +152,9 @@ impl Session {
         &mut self,
         path: &Path,
         design: crate::design::Design,
+        dry: bool,
         cancelled: &impl Fn() -> bool,
+        observe: &impl Fn(&Position, usize, usize),
     ) -> io::Result<bool> {
         design.validate().map_err(problem)?;
         let pos = self.status(path)?;
@@ -163,11 +165,34 @@ impl Session {
         }
         let start = [pos.machine[0], pos.machine[1]];
         let area = self.motion_area()?;
-        let targets = frame_targets(start, &design, area)?;
+        let targets = if dry {
+            let mut points = design
+                .paths
+                .iter()
+                .flatten()
+                .map(|p| [start[0] + p[0], start[1] + p[1]])
+                .collect::<Vec<_>>();
+            if points.len() > 2000 {
+                return Err(problem(
+                    "Fysisk tørtest understøtter op til 2.000 punkter. Brug simulatoren til større designs.",
+                ));
+            }
+            points.push(start);
+            if !inside(start, area) || !points.iter().all(|point| inside(*point, area)) {
+                return Err(problem(
+                    "Banen går uden for arbejdsområdet fra hovedets aktuelle position.",
+                ));
+            }
+            points
+        } else {
+            frame_targets(start, &design, area)?.to_vec()
+        };
+        let total = targets.len();
+        observe(&pos, 0, total);
         let port = self.port(path)?;
         port.ensure_off()?;
         let mut current = pos;
-        for target in targets {
+        for (index, target) in targets.into_iter().enumerate() {
             if cancelled() {
                 self.position = Some(current);
                 return Ok(true);
@@ -177,14 +202,19 @@ impl Session {
                 target[1] - current.machine[1],
             ];
             if delta[0].hypot(delta[1]) < 0.025 {
+                observe(&current, index + 1, total);
                 continue;
             }
-            match port.jog_until(delta, target, cancelled) {
+            match port.jog_until(delta, target, cancelled, &|pos| observe(pos, index, total)) {
                 Ok((pos, true)) => {
+                    observe(&pos, index, total);
                     self.position = Some(pos);
                     return Ok(true);
                 }
-                Ok((pos, false)) => current = pos,
+                Ok((pos, false)) => {
+                    observe(&pos, index + 1, total);
+                    current = pos;
+                }
                 Err(failure) => {
                     let _ = port.cancel_jog();
                     return self.update(Err(failure)).map(|_| false);
@@ -377,7 +407,8 @@ impl Port {
     }
 
     fn jog(&mut self, delta: [f64; 2], target: [f64; 2]) -> io::Result<Position> {
-        self.jog_until(delta, target, &|| false).map(|(pos, _)| pos)
+        self.jog_until(delta, target, &|| false, &|_| {})
+            .map(|(pos, _)| pos)
     }
 
     fn jog_until(
@@ -385,6 +416,7 @@ impl Port {
         delta: [f64; 2],
         target: [f64; 2],
         cancelled: &impl Fn() -> bool,
+        observe: &impl Fn(&Position),
     ) -> io::Result<(Position, bool)> {
         self.query(
             &format!("$J=G91 G21 X{:.3} Y{:.3} F600", delta[0], delta[1]),
@@ -397,6 +429,7 @@ impl Port {
                 return self.cancel_jog().map(|pos| (pos, true));
             }
             let pos = self.status()?;
+            observe(&pos);
             if pos.state == "Idle"
                 && pos.power == 0.0
                 && (pos.machine[0] - target[0]).abs() < 0.06

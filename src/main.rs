@@ -42,6 +42,7 @@ struct Shared {
     laser_port: PathBuf,
     laser: Mutex<laser::Session>,
     laser_frame: AtomicU8,
+    frame_live: Mutex<FrameLive>,
     tools: Mutex<peripherals::Tools>,
     camera_limit: Arc<tokio::sync::Semaphore>,
     hostnames: Vec<String>,
@@ -166,6 +167,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map_or_else(|_| laser::USB_PATH.into(), PathBuf::from),
         laser: Mutex::new(laser_session),
         laser_frame: AtomicU8::new(FRAME_IDLE),
+        frame_live: Mutex::new(FrameLive::default()),
         tools: Mutex::new(tools),
         camera_limit: Arc::new(tokio::sync::Semaphore::new(1)),
         hostnames: env::var("MEGACUT_HOSTS")
@@ -404,6 +406,7 @@ async fn same_origin(State(app): State<App>, req: Request, next: Next) -> Respon
 #[derive(Serialize)]
 struct Status<'a> {
     connected: bool,
+    laser_connected: bool,
     simulated: bool,
     stopping: bool,
     jobs: Vec<JobRow<'a>>,
@@ -425,6 +428,7 @@ async fn status(State(app): State<App>) -> Response {
     let queue = app.0.queue.lock().unwrap();
     Json(Status {
         connected: app.0.port.exists(),
+        laser_connected: !app.0.simulate && app.0.laser_port.exists(),
         simulated: app.0.simulate,
         stopping: app.0.stop.load(Ordering::Relaxed)
             && queue.jobs.iter().any(|job| job.stage == Stage::Sending),
@@ -499,8 +503,17 @@ const FRAME_IDLE: u8 = 0;
 const FRAME_RUNNING: u8 = 1;
 const FRAME_STOPPING: u8 = 2;
 
+#[derive(Clone, Default, Serialize)]
+struct FrameLive {
+    position: Option<[f64; 3]>,
+    completed: usize,
+    total: usize,
+    trail: Vec<[f64; 2]>,
+}
+
 #[derive(Serialize)]
 struct FrameStatus {
+    live: FrameLive,
     active: bool,
     stopping: bool,
 }
@@ -508,6 +521,7 @@ struct FrameStatus {
 async fn laser_frame_status(State(app): State<App>) -> Json<FrameStatus> {
     let state = app.0.laser_frame.load(Ordering::Acquire);
     Json(FrameStatus {
+        live: app.0.frame_live.lock().unwrap().clone(),
         active: state != FRAME_IDLE,
         stopping: state == FRAME_STOPPING,
     })
@@ -519,9 +533,17 @@ struct FrameResult {
     laser: LaserView,
 }
 
+#[derive(Deserialize)]
+struct LaserTest {
+    #[serde(flatten)]
+    design: Design,
+    #[serde(default)]
+    dry: bool,
+}
+
 async fn laser_frame_start(
     State(app): State<App>,
-    Json(design): Json<Design>,
+    Json(test): Json<LaserTest>,
 ) -> Result<Json<FrameResult>, ApiError> {
     tokio::task::spawn_blocking(move || {
         if app.0.simulate || app.0.laser_port == app.0.port {
@@ -538,10 +560,27 @@ async fn laser_frame_start(
         if UPDATE_RUNNING.load(Ordering::Acquire) {
             return Err(error(StatusCode::CONFLICT, "Kerfbound opdateres."));
         }
+        *app.0.frame_live.lock().unwrap() = FrameLive::default();
         app.0.laser_frame.store(FRAME_RUNNING, Ordering::Release);
-        let result = device.frame(&app.0.laser_port, design, &|| {
-            app.0.laser_frame.load(Ordering::Acquire) == FRAME_STOPPING
-        });
+        let result = device.frame(
+            &app.0.laser_port,
+            test.design,
+            test.dry,
+            &|| app.0.laser_frame.load(Ordering::Acquire) == FRAME_STOPPING,
+            &|position, completed, total| {
+                let mut live = app.0.frame_live.lock().unwrap();
+                live.position = Some(position.machine);
+                live.completed = completed;
+                live.total = total;
+                let point = [position.machine[0], position.machine[1]];
+                if live.trail.last() != Some(&point) {
+                    if live.trail.len() == 500 {
+                        live.trail.remove(0);
+                    }
+                    live.trail.push(point);
+                }
+            },
+        );
         app.0.laser_frame.store(FRAME_IDLE, Ordering::Release);
         let stopped = result.map_err(|failure| error(StatusCode::CONFLICT, failure.to_string()))?;
         Ok(Json(FrameResult {
