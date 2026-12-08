@@ -224,6 +224,69 @@ impl Session {
         Ok(false)
     }
 
+    pub fn power_test(
+        &mut self,
+        path: &Path,
+        feed: u32,
+        cancelled: &impl Fn() -> bool,
+        observe: &impl Fn(&Position, usize, usize),
+    ) -> io::Result<bool> {
+        self.inspect(path)?;
+        let start = self.status(path)?;
+        if !self.homed || start.state != "Idle" || start.power != 0.0 {
+            return Err(problem(
+                "Kør til hjemmepositionen, og vent til laseren står klar.",
+            ));
+        }
+        let profile = self
+            .profile
+            .as_ref()
+            .ok_or_else(|| problem("Læs laserens konfiguration først."))?;
+        let settings = &profile.settings;
+        let max_power = settings.get(&30).copied().unwrap_or_default();
+        let max_feed = settings.get(&110).copied().unwrap_or_default();
+        if settings.get(&13) != Some(&0.0)
+            || settings.get(&32) != Some(&1.0)
+            || settings.get(&31) != Some(&0.0)
+            || !(1.0..=100_000.0).contains(&max_power)
+            || !(300..=3000).contains(&feed)
+            || f64::from(feed) > max_feed
+        {
+            return Err(problem(
+                "Kontrollér lasertilstand, effektområde og testhastighed.",
+            ));
+        }
+        let area = self.motion_area()?;
+        let [x, y, _] = start.machine;
+        let targets = [[x, y], [x + 10.0, y], [x, y + 3.0], [x + 10.0, y + 3.0]];
+        if !targets.into_iter().all(|point| inside(point, area)) {
+            return Err(problem(
+                "Testen kræver 10 × 3 mm plads fra hovedets aktuelle position.",
+            ));
+        }
+
+        let port = self.port(path)?;
+        port.ensure_off()?;
+        let result = port.power_test(start, targets, feed, max_power, cancelled, observe);
+        match result {
+            Ok((position, false)) => {
+                self.position = Some(position);
+                Ok(false)
+            }
+            outcome => {
+                let stopped = port.stop_power_test();
+                self.homed = false;
+                let position = self.update(stopped)?;
+                if position.power != 0.0 {
+                    return Err(problem(
+                        "Controlleren kunne ikke bekræfte, at laserudgangen er slukket.",
+                    ));
+                }
+                outcome.map(|(_, stopped)| stopped)
+            }
+        }
+    }
+
     fn motion_area(&self) -> io::Result<([f64; 2], [f64; 2])> {
         let profile = self
             .profile
@@ -447,6 +510,80 @@ impl Port {
             }
             std::thread::sleep(Duration::from_millis(120));
         }
+    }
+
+    fn power_test(
+        &mut self,
+        mut pos: Position,
+        targets: [[f64; 2]; 4],
+        feed: u32,
+        max_power: f64,
+        cancelled: &impl Fn() -> bool,
+        observe: &impl Fn(&Position, usize, usize),
+    ) -> io::Result<(Position, bool)> {
+        let timeout = Duration::from_secs(2);
+        observe(&pos, 0, 3);
+        for (index, percent) in [5, 15].into_iter().enumerate() {
+            if index == 1 {
+                if cancelled() {
+                    return Ok((pos, true));
+                }
+                let (next, stopped) =
+                    self.jog_until([-10.0, 3.0], targets[2], cancelled, &|p| observe(p, 1, 3))?;
+                pos = next;
+                if stopped {
+                    return Ok((pos, true));
+                }
+                observe(&pos, 2, 3);
+            }
+            self.query("G21 G91 G94 M4 S0", timeout)?;
+            if cancelled() {
+                return Ok((pos, true));
+            }
+            let power = max_power * f64::from(percent) / 100.0;
+            self.query(&format!("G1 X10 F{feed} S{power:.3}"), timeout)?;
+
+            let deadline = Instant::now() + Duration::from_secs(6);
+            let target = targets[2 * index + 1];
+            loop {
+                if cancelled() {
+                    return Ok((pos, true));
+                }
+                pos = self.status()?;
+                observe(&pos, 2 * index, 3);
+                if pos.state == "Idle"
+                    && pos.power == 0.0
+                    && (pos.machine[0] - target[0]).abs() < 0.06
+                    && (pos.machine[1] - target[1]).abs() < 0.06
+                {
+                    break;
+                }
+                if !matches!(pos.state.as_str(), "Run" | "Idle") || Instant::now() >= deadline {
+                    return Err(problem("Controlleren bekræftede ikke testlinjen."));
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            self.query("M5 G90 S0", timeout)?;
+            self.ensure_off()?;
+            observe(&pos, 2 * index + 1, 3);
+        }
+        Ok((pos, false))
+    }
+
+    fn stop_power_test(&mut self) -> io::Result<Position> {
+        let _ = self.file.write_all(b"!");
+        self.file.write_all(&[0x18])?;
+        std::thread::sleep(Duration::from_millis(300));
+        self.buffer.clear();
+        check(unsafe { libc::tcflush(self.file.as_raw_fd(), libc::TCIFLUSH) })?;
+        let position = self.status()?;
+        if !matches!(position.state.as_str(), "Idle" | "Alarm") || position.power != 0.0 {
+            return Err(problem(
+                "Controlleren bekræftede ikke stop. Stop maskinen lokalt.",
+            ));
+        }
+        self.ensure_off()?;
+        Ok(position)
     }
 
     fn cancel_jog(&mut self) -> io::Result<Position> {

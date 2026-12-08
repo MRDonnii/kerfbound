@@ -89,7 +89,7 @@
           <p id="laser-feedback" aria-live="polite"></p>
           <div class="laser-actions">
             <button type="button" class="secondary" id="laser-frame" disabled>Kør rammetest</button>
-            <button type="button" class="secondary" id="laser-dry" disabled>Kør tørtest</button><button type="button" class="danger" id="laser-frame-stop" hidden>Stop rammetest</button>
+            <button type="button" class="secondary" id="laser-dry" disabled>Kør tørtest</button><button type="button" class="secondary" id="laser-power-test" disabled>Kør effekttest</button><button type="button" class="danger" id="laser-frame-stop" hidden>Stop test</button>
           </div>
         </section>
         <section>
@@ -251,6 +251,15 @@
       <h2 id="laser-test-title">Start laserens rammetest</h2>
       <p id="laser-test-description">Hovedets aktuelle position bruges som testens nulpunkt. Laseren følger designets ydermål med udgangen slukket og vender tilbage til startpositionen.</p>
       <div class="actions"><button class="secondary" value="cancel">Tilbage</button><button class="primary" value="start">Start test</button></div>
+    </form>
+  </dialog>
+  <dialog id="laser-power-dialog">
+    <form method="dialog">
+      <h2>Effekttest med laserstrålen tændt</h2>
+      <p>Fra hovedets aktuelle position markeres to linjer på 10 mm med 3 mm mellemrum, først 5 %, derefter 15 %.</p>
+      <label>Hastighed på prøvematerialet (mm/min)<input id="laser-test-feed" type="number" min="300" max="3000" step="1" required></label>
+      <label class="check"><input id="laser-test-ready" type="checkbox" required> Jeg står ved maskinen. Prøvematerialet er på plads, og afskærmning og udsugning er klar.</label>
+      <div class="actions"><button class="secondary" value="cancel" formnovalidate>Tilbage</button><button class="danger" value="start">Start effekttest</button></div>
     </form>
   </dialog>
   <dialog id="start-dialog">

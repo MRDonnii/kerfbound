@@ -9,6 +9,7 @@ let cameraShowing = false;
 let exportingLaser = false;
 let frameStatus = { active: false, stopping: false };
 let framePending = false;
+let powerTestPending = false;
 let monitoringLaser = false;
 let followingLaserRun = false;
 let autoOpenCamera = false;
@@ -64,7 +65,7 @@ function renderLaser() {
   const labels = { Idle: 'Klar', Alarm: 'Alarm', Home: 'Homing', Jog: 'Flytter', Run: 'Kører', Hold: 'Pause', Door: 'Dør' };
   const state = pos?.state;
   const busy = laserPending || framePending || frameStatus.active;
-  $('laser-status').textContent = (frameStatus.stopping ? 'Stopper rammetest' : (framePending || frameStatus.active ? 'Kører rammetest' : laserPending)) || (!laserView ? 'Læser status' :
+  $('laser-status').textContent = (frameStatus.stopping ? 'Stopper test' : (framePending || frameStatus.active ? (powerTestPending || frameStatus.live?.powered ? 'Kører effekttest' : 'Kører bevægelsestest') : laserPending)) || (!laserView ? 'Læser status' :
     laserView.connected ? (labels[state] || state || 'USB tilsluttet') : 'USB frakoblet');
   $('laser-position').textContent = pos ? 'X ' + shown(pos.machine[0]) + ' · Y ' + shown(pos.machine[1]) + ' mm' : 'X – · Y –';
   $('laser-read').disabled = !!busy;
@@ -228,8 +229,10 @@ $('laser-export').addEventListener('submit', async event => {
 });
 
 function updateFrame() {
-  $('laser-frame').disabled = machineMode !== 'laser' || !plan || !laserView?.homed ||
-    laserView.position?.state !== 'Idle' || laserPending || framePending || frameStatus.active;
+  const available = machineMode === 'laser' && laserView?.homed && laserView?.position?.state === 'Idle' &&
+    !laserPending && !framePending && !frameStatus.active;
+  $('laser-power-test').disabled = !available;
+  $('laser-frame').disabled = !available || !plan;
   $('laser-dry').disabled = $('laser-frame').disabled;
   $('laser-frame-stop').hidden = !(frameStatus.active || framePending);
   $('laser-frame-stop').disabled = !frameStatus.active || frameStatus.stopping;
@@ -262,23 +265,41 @@ $('laser-frame').addEventListener('click', () => confirmLaserTest(false));
 $('laser-dry').addEventListener('click', () => confirmLaserTest(true));
 $('laser-frame-dialog').addEventListener('close', async event => {
   if (event.currentTarget.returnValue !== 'start' || !design || !plan || $('laser-frame').disabled) return;
+  await runPhysicalLaserTest('/api/laser/frame', { ...design, dry: dryTest });
+});
+
+const powerTestDialog = $('laser-power-dialog');
+$('laser-power-test').addEventListener('click', () => {
+  $('laser-test-ready').checked = false;
+  powerTestDialog.returnValue = 'cancel';
+  powerTestDialog.showModal();
+});
+powerTestDialog.addEventListener('close', async () => {
+  if (powerTestDialog.returnValue !== 'start' || $('laser-power-test').disabled) return;
+  await runPhysicalLaserTest('/api/laser/power-test', { feed: $('laser-test-feed').valueAsNumber }, true);
+});
+
+async function runPhysicalLaserTest(url, data, powered = false) {
   framePending = true;
+  powerTestPending = powered;
   followLaserRun();
   $('laser-feedback').textContent = '';
   renderLaser();
   try {
-    const result = await api('/api/laser/frame', { ...design, dry: dryTest });
+    const result = await api(url, data);
     laserView = result.laser;
-    $('laser-feedback').textContent = result.stopped ? 'Testen er stoppet.' : 'Testen er færdig. Hovedet er tilbage ved start.';
+    $('laser-feedback').textContent = result.stopped ? 'Testen er stoppet.' :
+      powered ? 'Effekttesten er færdig. Laserudgangen er slukket.' : 'Testen er færdig. Hovedet er tilbage ved start.';
   } catch (error) {
     $('laser-feedback').textContent = error.message;
   } finally {
     framePending = false;
+    powerTestPending = false;
     await refreshFrame();
     await refreshLaser();
     renderLaser();
   }
-});
+}
 $('laser-frame-stop').addEventListener('click', async () => {
   try {
     await api('/api/laser/frame/stop', {});
