@@ -287,6 +287,65 @@ impl Session {
         }
     }
 
+    pub fn run_job(
+        &mut self,
+        path: &Path,
+        job: crate::laser_export::LayeredJob,
+        cancelled: &impl Fn() -> bool,
+        observe: &impl Fn(&Position, usize, usize),
+    ) -> io::Result<bool> {
+        self.inspect(path)?;
+        let start = self.status(path)?;
+        if !self.homed || start.state != "Idle" || start.power != 0.0 {
+            return Err(problem(
+                "Kør til hjemmepositionen, og vent til laseren står klar.",
+            ));
+        }
+        let profile = self
+            .profile
+            .as_ref()
+            .ok_or_else(|| problem("Læs laserens konfiguration først."))?;
+        if profile.settings.get(&13) != Some(&0.0) || profile.settings.get(&31) != Some(&0.0) {
+            return Err(problem(
+                "Laserjob kræver positioner i mm og en nedre effektgrænse på nul.",
+            ));
+        }
+        let mut moves = job.export(profile).map_err(problem)?.moves;
+        if !moves
+            .iter()
+            .any(|movement| matches!(movement.cut, Some((_, power)) if power > 0.0))
+        {
+            return Err(problem(
+                "Ingen valgte operationer bruger lasereffekt. Brug Kør tørtest.",
+            ));
+        }
+        let area = self.motion_area()?;
+        let [x, y, _] = start.machine;
+        for movement in &mut moves {
+            movement.to = [x + movement.to[0], y + movement.to[1]];
+        }
+        if !inside([x, y], area) || moves.iter().any(|movement| !inside(movement.to, area)) {
+            return Err(problem(
+                "Jobbet går uden for arbejdsområdet fra hovedets aktuelle position.",
+            ));
+        }
+        let port = self.port(path)?;
+        port.ensure_off()?;
+        let result = port.run_job(start, &moves, cancelled, observe);
+        match result {
+            Ok((position, false)) => {
+                self.position = Some(position);
+                Ok(false)
+            }
+            outcome => {
+                let stopped = port.stop_power_test();
+                self.homed = false;
+                self.update(stopped)?;
+                outcome.map(|(_, stopped)| stopped)
+            }
+        }
+    }
+
     fn motion_area(&self) -> io::Result<([f64; 2], [f64; 2])> {
         let profile = self
             .profile
@@ -568,6 +627,97 @@ impl Port {
             observe(&pos, 2 * index + 1, 3);
         }
         Ok((pos, false))
+    }
+
+    fn run_job(
+        &mut self,
+        mut position: Position,
+        moves: &[crate::laser_export::LaserMove],
+        cancelled: &impl Fn() -> bool,
+        observe: &impl Fn(&Position, usize, usize),
+    ) -> io::Result<(Position, bool)> {
+        let timeout = Duration::from_secs(2);
+        let total = moves.len();
+        if cancelled() {
+            return Ok((position, true));
+        }
+        self.query("G21 G90 G94 M4 S0", timeout)?;
+        let mut next_status = Instant::now();
+        let mut previous = [position.machine[0], position.machine[1]];
+        let mut motion_time = 0.0;
+        for (index, movement) in moves.iter().enumerate() {
+            if cancelled() {
+                return Ok((position, true));
+            }
+            let [x, y] = movement.to;
+            let command = match movement.cut {
+                Some((feed, power)) => format!("G53 G1 X{x:.3} Y{y:.3} F{feed} S{power:.2}"),
+                None => format!("G53 G0 X{x:.3} Y{y:.3} S0"),
+            };
+            let feed = movement.cut.map_or(300, |(feed, _)| feed);
+            motion_time += (x - previous[0]).hypot(y - previous[1]) * 60.0 / f64::from(feed);
+            previous = movement.to;
+            writeln!(self.file, "{command}")?;
+            let reply_deadline = Instant::now() + Duration::from_secs_f64(motion_time + 10.0);
+            loop {
+                if cancelled() {
+                    return Ok((position, true));
+                }
+                let now = Instant::now();
+                if now >= reply_deadline {
+                    return Err(problem(
+                        "Controlleren kvitterede ikke for næste jobbevægelse.",
+                    ));
+                }
+                if now >= next_status {
+                    self.file.write_all(b"?")?;
+                    next_status = now + Duration::from_millis(300);
+                }
+                let Some(line) = self.line(now + Duration::from_millis(100))? else {
+                    continue;
+                };
+                if line == "ok" {
+                    break;
+                }
+                if line.starts_with("error:")
+                    || line.starts_with("ALARM:")
+                    || line.starts_with("Grbl ")
+                {
+                    return Err(problem(line));
+                }
+                if let Some(report) = parse_position(&line) {
+                    if !matches!(report.state.as_str(), "Run" | "Idle") {
+                        return Err(problem(format!("Jobbet blev afbrudt. {}", report.raw)));
+                    }
+                    position = report;
+                    observe(&position, index, total);
+                }
+            }
+        }
+        let settle = Instant::now() + Duration::from_secs_f64(motion_time + 10.0);
+        loop {
+            if cancelled() {
+                return Ok((position, true));
+            }
+            position = self.status()?;
+            observe(&position, total, total);
+            if position.state == "Idle"
+                && position.power == 0.0
+                && (position.machine[0] - previous[0]).abs() < 0.06
+                && (position.machine[1] - previous[1]).abs() < 0.06
+            {
+                break;
+            }
+            if !matches!(position.state.as_str(), "Run" | "Idle") || Instant::now() >= settle {
+                return Err(problem(
+                    "Controlleren bekræftede ikke, at jobbet er færdigt.",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        self.query("M5 S0", timeout)?;
+        self.ensure_off()?;
+        Ok((position, false))
     }
 
     fn stop_power_test(&mut self) -> io::Result<Position> {

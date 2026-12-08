@@ -173,7 +173,7 @@ dialog .actions { padding: .7rem 0 0; }
 .machine-tabs [aria-pressed=true] { border-color: var(--accent-edge); box-shadow: inset 0 0 0 1px var(--accent-edge); }
 :root[data-machine=laser] .vinyl-only { display: none; }
 .laser-panel { margin-bottom: 1.15rem; }
-.laser-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.laser-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .laser-grid > section { padding: .92rem 1rem; min-width: 0; }
 .laser-grid > section + section { border-left: 1px solid var(--line); }
 .laser-grid h3 { margin: 0 0 .45rem; font-size: .88rem; }
@@ -354,13 +354,11 @@ main { padding-top:1.2rem; }
   .workspace .drawing { height:clamp(15rem,48vh,28rem); }
 }
 .top-status { display:flex; flex-wrap:wrap; gap:.3rem; }
-.live-stage { padding:.85rem 1rem; border-bottom:1px solid var(--line); display:grid; grid-template-columns: minmax(9rem,1fr) 3fr; align-items:center; gap:1rem; }
-.live-stage h3 { margin:.1rem 0; font-size:.9rem; }
 #live-progress,#simulation-readout { font-size:.82rem; color:var(--muted); font-variant-numeric:tabular-nums; }
 #live-canvas,#simulation-canvas { width:100%; display:block; height:12rem; border-radius:.6rem; background:var(--mat); }
 #simulation-dialog { width:min(48rem,calc(100% - 1.2rem)); }
 #simulation-canvas { height:min(50vh,24rem); margin:.6rem 0; }
-@media(max-width:600px){ .live-stage{grid-template-columns:1fr;gap:.45rem}.top-status{gap:.2rem} }
+@media(max-width:600px){ .top-status{gap:.2rem} }
 
 .sidebar .menu-bar { gap:.18rem; }
 .sidebar .menu-bar > button, .sidebar .menu-bar summary { border:1px solid transparent; border-radius:.45rem; font-size:.86rem; }
@@ -381,4 +379,24 @@ main { padding-top:1.2rem; }
   .job-handoff { padding:.75rem; }
   .handoff-actions { width:100%; }
   .handoff-actions button { min-height:2.55rem; }
+}
+
+.handoff-job-select { display:block; font-size:.78rem; font-weight:650; margin:.45rem 0 .2rem; }
+#laser-handoff-list { width:min(100%,29rem); text-overflow:ellipsis; }
+.handoff-main { min-width:0; max-width:100%; }
+
+.machine-monitor { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; padding:.9rem 1.15rem 1.15rem; border-bottom:1px solid var(--line); }
+.monitor-pane { min-width:0; }
+.monitor-header { min-height:2.6rem; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:.3rem .6rem; padding-bottom:.4rem; }
+.monitor-header h3 { margin:0; font-size:.92rem; }
+.monitor-header button { min-height:2rem; }
+.monitor-screen { overflow:hidden; width:100%; aspect-ratio:16/10; border:1px solid var(--line); border-radius:.6rem; background:var(--mat); }
+.monitor-screen #live-canvas { width:100%; height:100%; border-radius:0; }
+.monitor-screen#camera-window { margin:0; min-height:0; background:var(--mat); }
+.monitor-screen #laser-camera { width:100%; height:100%; min-height:0; object-fit:contain; }
+.machine-command-bar .laser-actions button, .handoff-actions button { min-height:2.45rem; }
+.handoff-actions { align-items:center; }
+@media(max-width:760px) {
+  .machine-monitor { grid-template-columns:minmax(0,1fr); gap:.7rem; padding:.75rem; }
+  .machine-command-bar { padding:.65rem .75rem; }
 }

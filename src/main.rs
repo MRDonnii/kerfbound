@@ -237,6 +237,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/api/laser/frame/stop", post(laser_frame_stop))
         .route("/api/laser/power-test", post(laser_power_test))
+        .route("/api/laser/run-job", post(laser_run_job))
         .route("/api/laser/export", post(export_laser_job))
         .route("/api/laser/export-layers", post(export_laser_layers))
         .route("/api/laser/tools", get(tools_status))
@@ -514,6 +515,7 @@ const FRAME_STOPPING: u8 = 2;
 
 #[derive(Clone, Default, Serialize)]
 struct FrameLive {
+    job: bool,
     powered: bool,
     position: Option<[f64; 3]>,
     completed: usize,
@@ -570,9 +572,17 @@ async fn laser_power_test(
     run_laser_test(app, PhysicalLaserTest::Power(test.feed)).await
 }
 
+async fn laser_run_job(
+    State(app): State<App>,
+    Json(job): Json<laser_export::LayeredJob>,
+) -> Result<Json<FrameResult>, ApiError> {
+    run_laser_test(app, PhysicalLaserTest::Job(job)).await
+}
+
 enum PhysicalLaserTest {
     Frame(LaserTest),
     Power(u32),
+    Job(laser_export::LayeredJob),
 }
 
 async fn run_laser_test(app: App, test: PhysicalLaserTest) -> Result<Json<FrameResult>, ApiError> {
@@ -592,7 +602,8 @@ async fn run_laser_test(app: App, test: PhysicalLaserTest) -> Result<Json<FrameR
             return Err(error(StatusCode::CONFLICT, "Kerfbound opdateres."));
         }
         *app.0.frame_live.lock().unwrap() = FrameLive {
-            powered: matches!(test, PhysicalLaserTest::Power(_)),
+            powered: !matches!(test, PhysicalLaserTest::Frame(_)),
+            job: matches!(test, PhysicalLaserTest::Job(_)),
             ..FrameLive::default()
         };
         app.0.laser_frame.store(FRAME_RUNNING, Ordering::Release);
@@ -618,6 +629,9 @@ async fn run_laser_test(app: App, test: PhysicalLaserTest) -> Result<Json<FrameR
                 &cancelled,
                 &observe,
             ),
+            PhysicalLaserTest::Job(job) => {
+                device.run_job(&app.0.laser_port, job, &cancelled, &observe)
+            }
             PhysicalLaserTest::Power(feed) => {
                 device.power_test(&app.0.laser_port, feed, &cancelled, &observe)
             }

@@ -18,7 +18,7 @@
         <p class="nav-label">Værksted</p>
         <button type="button" data-view="design" aria-current="page">Arbejdsflade</button>
         <button type="button" data-view="machine">Maskinstyring</button>
-        <button type="button" data-view="jobs"><span class="vinyl-only">Jobkø</span><span class="laser-only">Klargjort job</span></button>
+        <button type="button" data-view="jobs"><span class="vinyl-only">Jobkø</span><span class="laser-only">Klargjorte jobs</span></button>
         <div class="nav-divider"></div>
         <p class="nav-label">Projekt</p>
         <details><summary>Fil</summary><div class="menu-items">
@@ -74,7 +74,9 @@
     </section>
     <section class="panel job-handoff" id="laser-handoff" aria-labelledby="laser-handoff-title" hidden>
       <div class="handoff-main">
-        <h2 id="laser-handoff-title">Klargjort laserjob</h2>
+        <h2 id="laser-handoff-title">Klargjorte laserjobs</h2>
+        <label class="handoff-job-select" for="laser-handoff-list">Vælg job</label>
+        <select id="laser-handoff-list" disabled><option value="">Ingen klargjorte jobs</option></select>
         <p id="laser-handoff-summary" aria-live="polite">Der er endnu ikke klargjort et job fra arbejdsfladen.</p>
         <p id="laser-handoff-note" hidden>Forhåndsvisning, test og download bruger den klargjorte version.</p>
         <p id="laser-handoff-feedback" class="handoff-feedback" role="status" hidden></p>
@@ -83,7 +85,8 @@
         <button type="button" class="secondary" id="laser-handoff-design">Til arbejdsfladen</button>
         <button type="button" class="secondary" id="laser-handoff-simulate" disabled>Vis kørslen</button>
         <button type="button" class="secondary" id="laser-handoff-download" disabled>Hent G-kode</button>
-        <button type="button" class="link-button" id="laser-handoff-clear" hidden>Fjern klargøring</button>
+        <button type="button" class="link-button" id="laser-handoff-clear" hidden>Fjern job</button>
+        <button type="button" class="primary" id="laser-handoff-start" disabled>Start valgt job</button>
         <button type="button" class="primary" id="laser-handoff-controls">Åbn maskinstyring</button>
       </div>
     </section>
@@ -94,11 +97,20 @@
           <button type="button" class="secondary" id="laser-frame" disabled>Kør rammetest</button>
           <button type="button" class="secondary" id="laser-dry" disabled>Kør tørtest</button>
           <button type="button" class="secondary" id="laser-power-test" disabled>Kør effekttest</button>
-          <button type="button" class="danger" id="laser-frame-stop" hidden>Stop test</button>
+          <button type="button" class="danger" id="laser-frame-stop" hidden>Stop kørsel</button>
         </div>
         <p id="laser-feedback" aria-live="polite"></p>
       </div>
-      <div class="live-stage"><div><h3>Livebane</h3><p id="live-progress" aria-live="polite"></p></div><canvas id="live-canvas" aria-label="Laserens rapporterede position og bane"></canvas></div>
+      <div class="machine-monitor">
+        <section class="monitor-pane" aria-labelledby="live-heading">
+          <div class="monitor-header"><h3 id="live-heading">Livebane</h3><span id="live-progress" aria-live="polite"></span></div>
+          <div class="monitor-screen"><canvas id="live-canvas" aria-label="Laserens rapporterede position og bane"></canvas></div>
+        </section>
+        <section class="monitor-pane" aria-labelledby="camera-heading">
+          <div class="monitor-header"><h3 id="camera-heading">Livekamera</h3><button type="button" class="secondary" id="camera-toggle" disabled>Vis livebillede</button></div>
+          <div class="monitor-screen" id="camera-window"><img id="laser-camera" alt="Livebillede fra laserens kamera" hidden><p id="camera-state">–</p></div>
+        </section>
+      </div>
       <div class="laser-grid">
         <section>
           <h3>Flyt hovedet</h3>
@@ -127,11 +139,6 @@
           <div class="relay-item"><div><strong>Air assist</strong><small id="air-state">–</small></div><button type="button" class="secondary" id="air-toggle" disabled>Tænd</button></div>
           <button type="button" class="secondary" id="relay-read">Læs relæstatus</button>
           <p id="relay-feedback" aria-live="polite"></p>
-        </section>
-        <section>
-          <h3>Værkstedskamera</h3>
-          <div id="camera-window"><img id="laser-camera" alt="Livebillede fra laserens kamera" hidden><p id="camera-state">–</p></div>
-          <button type="button" class="secondary" id="camera-toggle" disabled>Vis livebillede</button>
         </section>
       </div>
     </section>
@@ -283,6 +290,15 @@
       <label>Hastighed på prøvematerialet (mm/min)<input id="laser-test-feed" type="number" min="300" max="3000" step="1" required></label>
       <label class="check"><input id="laser-test-ready" type="checkbox" required> Jeg står ved maskinen. Prøvematerialet er på plads, og afskærmning og udsugning er klar.</label>
       <div class="actions"><button class="secondary" value="cancel" formnovalidate>Tilbage</button><button class="danger" value="start">Start effekttest</button></div>
+    </form>
+  </dialog>
+  <dialog id="laser-job-dialog" aria-labelledby="laser-job-dialog-title">
+    <form method="dialog">
+      <h2 id="laser-job-dialog-title">Start laserjob</h2>
+      <p id="laser-job-dialog-summary"></p>
+      <p>Laserstrålen tændes under jobbet. Hovedets aktuelle position bruges som jobbets nulpunkt.</p>
+      <label class="check"><input id="laser-job-ready" type="checkbox" required> Jeg står ved maskinen. Materialet, afskærmningen og udsugningen er klar.</label>
+      <div class="actions"><button class="secondary" value="cancel" formnovalidate>Tilbage</button><button class="danger" value="start">Start laserjob</button></div>
     </form>
   </dialog>
   <dialog id="start-dialog">

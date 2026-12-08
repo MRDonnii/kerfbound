@@ -27,6 +27,13 @@ pub struct Job {
 pub struct Export {
     gcode: String,
     paths: usize,
+    #[serde(skip)]
+    pub(crate) moves: Vec<LaserMove>,
+}
+
+pub(crate) struct LaserMove {
+    pub to: Point,
+    pub cut: Option<(u32, f64)>,
 }
 
 #[derive(Deserialize)]
@@ -41,6 +48,7 @@ impl LayeredJob {
         }
         let mut gcode = String::new();
         let mut paths = 0;
+        let mut moves = Vec::new();
         let mut position = [0.0; 2];
         for (index, layer) in self.layers.into_iter().enumerate() {
             let layer = layer
@@ -52,8 +60,13 @@ impl LayeredJob {
             writeln!(gcode, "; Layer {}", index + 1).unwrap();
             gcode.push_str(&layer.gcode);
             paths += layer.paths;
+            moves.extend(layer.moves);
         }
-        Ok(Export { gcode, paths })
+        Ok(Export {
+            gcode,
+            paths,
+            moves,
+        })
     }
 }
 
@@ -149,13 +162,22 @@ impl Job {
         let mut gcode = String::from(
             "; Kerfbound M81 - verify G54 work zero before running\nM5\nG21 G17 G90 G94 G54\n",
         );
+        let mut moves = Vec::new();
         let s = max_power * self.power / 100.0;
         for pass in 1..=self.passes {
             writeln!(gcode, "; Pass {pass}").unwrap();
             for line in shortest_route(&paths, &grouped, *position) {
                 let [x, y] = line[0];
+                moves.push(LaserMove {
+                    to: [x, y],
+                    cut: None,
+                });
                 writeln!(gcode, "G0 X{x:.3} Y{y:.3}\nM4 S0").unwrap();
                 for (i, &[x, y]) in line.iter().enumerate().skip(1) {
+                    moves.push(LaserMove {
+                        to: [x, y],
+                        cut: Some((self.feed, s)),
+                    });
                     if i == 1 {
                         writeln!(gcode, "G1 X{x:.3} Y{y:.3} F{} S{s:.2}", self.feed).unwrap();
                     } else {
@@ -170,6 +192,7 @@ impl Job {
         Ok(Export {
             gcode,
             paths: paths.len() * usize::from(self.passes),
+            moves,
         })
     }
 }

@@ -9,6 +9,9 @@ let cameraShowing = false;
 let exportingLaser = false;
 let preparingLaser = false;
 let preparedLaser = null;
+let preparedLaserJobs = [];
+let laserJobDb;
+let laserJobPending = false;
 let frameStatus = { active: false, stopping: false };
 let framePending = false;
 let powerTestPending = false;
@@ -67,7 +70,7 @@ function renderLaser() {
   const labels = { Idle: 'Klar', Alarm: 'Alarm', Home: 'Homing', Jog: 'Flytter', Run: 'Kører', Hold: 'Pause', Door: 'Dør' };
   const state = pos?.state;
   const busy = laserPending || framePending || frameStatus.active;
-  $('laser-status').textContent = (frameStatus.stopping ? 'Stopper test' : (framePending || frameStatus.active ? (powerTestPending || frameStatus.live?.powered ? 'Kører effekttest' : 'Kører bevægelsestest') : laserPending)) || (!laserView ? 'Læser status' :
+  $('laser-status').textContent = (frameStatus.stopping ? 'Stopper test' : (framePending || frameStatus.active ? (laserJobPending || frameStatus.live?.job ? 'Kører laserjob' : powerTestPending || frameStatus.live?.powered ? 'Kører effekttest' : 'Kører bevægelsestest') : laserPending)) || (!laserView ? 'Læser status' :
     laserView.connected ? (labels[state] || state || 'USB tilsluttet') : 'USB frakoblet');
   $('laser-position').textContent = pos ? 'X ' + shown(pos.machine[0]) + ' · Y ' + shown(pos.machine[1]) + ' mm' : 'X – · Y –';
   $('laser-read').disabled = !!busy;
@@ -242,9 +245,55 @@ function showHandoffFeedback(message = '') {
   display.hidden = !message;
 }
 
+function laserJobStore(write = false) {
+  laserJobDb ??= new Promise((resolve, reject) => {
+    const request = indexedDB.open('kerfbound-laser-jobs', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('jobs', { keyPath: 'id', autoIncrement: true });
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(new Error('Browseren kunne ikke åbne joblisten.'));
+  });
+  return laserJobDb.then(db => db.transaction('jobs', write ? 'readwrite' : 'readonly'));
+}
+
+async function changeLaserJobs(change) {
+  const transaction = await laserJobStore(true);
+  return new Promise((resolve, reject) => {
+    const request = change(transaction.objectStore('jobs'));
+    transaction.oncomplete = () => resolve(request.result);
+    transaction.onabort = () => reject(new Error('Joblisten kunne ikke gemmes i browseren.'));
+  });
+}
+
+async function loadLaserJobs() {
+  try {
+    const transaction = await laserJobStore();
+    const jobs = await new Promise((resolve, reject) => {
+      const request = transaction.objectStore('jobs').getAll();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = reject;
+    });
+    const recorded = new Map(jobs.map(job => [job.id, job]));
+    for (const job of preparedLaserJobs) recorded.set(job.id, job);
+    preparedLaserJobs = [...recorded.values()].sort((a, b) => b.id - a.id);
+    preparedLaser ??= preparedLaserJobs[0] ?? null;
+    renderHandoff();
+    updateFrame();
+  } catch {
+    showHandoffFeedback('Browserens jobliste kunne ikke indlæses.');
+  }
+}
+
 function renderHandoff() {
   const view = activeWorkspaceView;
   $('laser-handoff').hidden = machineMode !== 'laser' || !['machine', 'jobs'].includes(view);
+  const list = $('laser-handoff-list');
+  list.disabled = !preparedLaserJobs.length;
+  list.replaceChildren(...(preparedLaserJobs.length ? preparedLaserJobs.map(job => {
+    const time = new Intl.DateTimeFormat('da', { dateStyle: 'short', timeStyle: 'short' }).format(job.created);
+    return new Option(job.name + ' · ' + time + ' · #' + job.id, String(job.id));
+  }) : [new Option('Ingen klargjorte jobs', '')]));
+  list.value = preparedLaser ? String(preparedLaser.id) : '';
+  $('laser-handoff-start').hidden = view !== 'machine';
   $('laser-handoff-controls').hidden = view === 'machine';
   $('laser-handoff-clear').hidden = !preparedLaser;
   $('laser-handoff-note').hidden = !preparedLaser;
@@ -264,10 +313,14 @@ $('laser-prepare').addEventListener('click', async () => {
   try {
     const layers = laserJobLayers();
     const result = await api('/api/laser/export-layers', { layers });
-    preparedLaser = {
-      ...result, layers: layers.length,
+    const job = {
+      ...result, layers: layers.length, payload: { layers },
+      name: (elements[0]?.label || 'Laserjob').slice(0, 60), created: Date.now(),
       ...laserBounds(laserMoves(result.gcode)),
     };
+    job.id = await changeLaserJobs(store => store.add(job));
+    preparedLaserJobs.unshift(job);
+    preparedLaser = job;
     if (machineMode === 'laser') workspaceView('machine');
     showHandoffFeedback('');
   } catch (error) {
@@ -289,11 +342,36 @@ $('laser-handoff-simulate').addEventListener('click', () => {
 
 $('laser-handoff-design').addEventListener('click', () => workspaceView('design'));
 $('laser-handoff-controls').addEventListener('click', () => workspaceView('machine'));
-$('laser-handoff-clear').addEventListener('click', () => {
-  preparedLaser = null;
+$('laser-handoff-list').addEventListener('change', event => {
+  preparedLaser = preparedLaserJobs.find(job => job.id === Number(event.target.value)) ?? null;
   showHandoffFeedback('');
   renderHandoff();
   updateFrame();
+});
+$('laser-handoff-clear').addEventListener('click', async () => {
+  if (!preparedLaser) return;
+  const id = preparedLaser.id;
+  try {
+    await changeLaserJobs(store => store.delete(id));
+    preparedLaserJobs = preparedLaserJobs.filter(job => job.id !== id);
+    if (preparedLaser?.id === id) preparedLaser = preparedLaserJobs[0] ?? null;
+    showHandoffFeedback('');
+    renderHandoff();
+    updateFrame();
+  } catch (error) { showHandoffFeedback(error.message); }
+});
+
+const laserJobDialog = $('laser-job-dialog');
+$('laser-handoff-start').addEventListener('click', () => {
+  if (!preparedLaser) return;
+  $('laser-job-ready').checked = false;
+  $('laser-job-dialog-summary').textContent = preparedLaser.name + ' · ' + $('laser-handoff-summary').textContent;
+  laserJobDialog.returnValue = 'cancel';
+  laserJobDialog.showModal();
+});
+laserJobDialog.addEventListener('close', async () => {
+  if (laserJobDialog.returnValue !== 'start' || $('laser-handoff-start').disabled || !preparedLaser) return;
+  await runPhysicalLaserTest('/api/laser/run-job', preparedLaser.payload, 'job');
 });
 
 function laserBounds(moves) {
@@ -317,6 +395,7 @@ function updateFrame() {
   const available = machineMode === 'laser' && laserView?.homed && laserView?.position?.state === 'Idle' &&
     !laserPending && !framePending && !frameStatus.active;
   $('laser-power-test').disabled = !available;
+  $('laser-handoff-start').disabled = !available || !preparedLaser;
   $('laser-frame').disabled = !available || !(plan || preparedLaser);
   $('laser-dry').disabled = $('laser-frame').disabled;
   $('laser-frame-stop').hidden = !(frameStatus.active || framePending);
@@ -368,25 +447,28 @@ $('laser-power-test').addEventListener('click', () => {
 });
 powerTestDialog.addEventListener('close', async () => {
   if (powerTestDialog.returnValue !== 'start' || $('laser-power-test').disabled) return;
-  await runPhysicalLaserTest('/api/laser/power-test', { feed: $('laser-test-feed').valueAsNumber }, true);
+  await runPhysicalLaserTest('/api/laser/power-test', { feed: $('laser-test-feed').valueAsNumber }, 'power');
 });
 
-async function runPhysicalLaserTest(url, data, powered = false) {
+async function runPhysicalLaserTest(url, data, kind) {
   framePending = true;
-  powerTestPending = powered;
+  powerTestPending = kind === 'power';
+  laserJobPending = kind === 'job';
   followLaserRun();
   $('laser-feedback').textContent = '';
   renderLaser();
   try {
     const result = await api(url, data);
     laserView = result.laser;
-    $('laser-feedback').textContent = result.stopped ? 'Testen er stoppet.' :
-      powered ? 'Effekttesten er færdig. Laserudgangen er slukket.' : 'Testen er færdig. Hovedet er tilbage ved start.';
+    $('laser-feedback').textContent = result.stopped ? 'Kørslen er stoppet.' :
+      kind === 'job' ? 'Jobbet er færdigt. Laserudgangen er slukket.' :
+      kind === 'power' ? 'Effekttesten er færdig. Laserudgangen er slukket.' : 'Testen er færdig. Hovedet er tilbage ved start.';
   } catch (error) {
     $('laser-feedback').textContent = error.message;
   } finally {
     framePending = false;
     powerTestPending = false;
+    laserJobPending = false;
     await refreshFrame();
     await refreshLaser();
     renderLaser();
@@ -657,7 +739,7 @@ function workspaceView(view) {
   if (activeWorkspaceView !== view) window.scrollTo({ top: 0, behavior: 'instant' });
   activeWorkspaceView = view;
   $('workspace-title').textContent = {
-    design: 'Arbejdsflade', machine: 'Maskinstyring', jobs: machineMode === 'laser' ? 'Klargjort job' : 'Jobkø', setup: 'Opsætning',
+    design: 'Arbejdsflade', machine: 'Maskinstyring', jobs: machineMode === 'laser' ? 'Klargjorte jobs' : 'Jobkø', setup: 'Opsætning',
   }[view];
   for (const button of document.querySelectorAll('.menu-bar [data-view]')) {
     if (button.dataset.view === view) button.setAttribute('aria-current', 'page');
@@ -795,7 +877,7 @@ function renderLive(live) {
   const pos = live?.position || laserView?.position?.machine;
   const label = $('live-progress');
   label.textContent = pos ? 'X ' + shown(pos[0]) + ' · Y ' + shown(pos[1]) + ' mm' : 'Afventer controllerposition';
-  if (live?.total) label.textContent += ' · ' + live.completed + ' / ' + live.total + ' punkter';
+  if (live?.total) label.textContent += ' · ' + live.completed + ' / ' + live.total + (live.job ? ' bevægelser sendt' : ' punkter');
   const limits = laserView?.profile?.settings;
   const surface = drawingContext($('live-canvas'), [limits?.[130] || 810, limits?.[131] || 460]);
   if (!surface || !pos) return;
@@ -933,3 +1015,5 @@ $('simulation-seek').addEventListener('input', event => {
 $('simulation-close').addEventListener('click', () => $('simulation-dialog').close());
 $('simulation-dialog').addEventListener('close', () => { cancelAnimationFrame(animationId); simulation = null; });
 new ResizeObserver(paintSimulation).observe($('simulation-canvas'));
+
+loadLaserJobs();
