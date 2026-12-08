@@ -389,14 +389,32 @@ document.addEventListener('keydown', event => {
     open?.querySelector('summary').focus();
   }
 });
+const navToggle = $('nav-toggle');
+function mobileNavigation(open) {
+  $('app-sidebar').classList.toggle('nav-open', open);
+  navToggle.setAttribute('aria-expanded', String(open));
+}
+navToggle.addEventListener('click', () => mobileNavigation(navToggle.getAttribute('aria-expanded') !== 'true'));
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && navToggle.getAttribute('aria-expanded') === 'true') {
+    mobileNavigation(false);
+    navToggle.focus();
+  }
+});
 function workspaceView(view) {
   closeMenus();
-  $('setup-panel').hidden = view !== 'setup';
-  $('workspace').hidden = view === 'setup' || (view === 'machine' && machineMode === 'laser');
+  mobileNavigation(false);
   if (view === 'machine' && machineMode === 'vinyl') view = 'jobs';
+  $('workspace-title').textContent = { design: 'Arbejdsflade', machine: 'Maskinstyring', jobs: 'Jobkø', setup: 'Opsætning' }[view];
+  for (const button of document.querySelectorAll('.menu-bar [data-view]')) {
+    if (button.dataset.view === view) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+  $('setup-panel').hidden = view !== 'setup';
+  $('workspace').hidden = view !== 'design';
+  $('jobs').hidden = machineMode !== 'vinyl' || !['design', 'jobs'].includes(view);
   laserPanel.hidden = machineMode !== 'laser' || view !== 'machine';
   if (laserPanel.hidden && cameraShowing) showCamera(false);
-  if (view === 'jobs' && machineMode === 'vinyl') $('jobs').scrollIntoView();
   if (view === 'design') draw();
 }
 for (const button of document.querySelectorAll('[data-view]')) button.addEventListener('click', () => workspaceView(button.dataset.view));
@@ -433,3 +451,21 @@ $('setup-form').addEventListener('submit', async event => {
   } catch (failure) { $('setup-status').textContent = failure.message; }
   finally { $('setup-key').value = ''; button.disabled = false; }
 });
+
+function syncSetupFields() {
+  let usesHomeAssistant = false;
+  for (const outlet of ['air', 'exhaust']) {
+    const via = $('setup-' + outlet + '-via').value;
+    const url = $('setup-' + outlet + '-url');
+    url.closest('label').hidden = !['shelly','home_assistant'].includes(via);
+    url.placeholder = via === 'shelly' ? '192.168.1.25' : 'http://homeassistant.local:8123';
+    $('setup-' + outlet + '-channel').closest('label').hidden = via !== 'shelly';
+    $('setup-' + outlet + '-entity').closest('label').hidden = via !== 'home_assistant';
+    usesHomeAssistant ||= via === 'home_assistant';
+  }
+  $('setup-token').closest('label').hidden = !usesHomeAssistant;
+  $('setup-camera').disabled = $('setup-remove-camera').checked;
+}
+for (const id of ['setup-air-via','setup-exhaust-via','setup-remove-camera']) $(id).addEventListener('change', syncSetupFields);
+$('setup-form').addEventListener('reset', () => queueMicrotask(syncSetupFields));
+syncSetupFields();

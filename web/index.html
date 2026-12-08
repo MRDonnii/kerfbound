@@ -11,12 +11,15 @@
   <script src="/laser.js" defer></script>
 </head>
 <body>
-  <header class="top">
-    <div class="top-inner">
-      <a class="brand" href="/" aria-label="Kerfbound forside"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect x="1" y="1" width="62" height="62" rx="15" class="mark-tile"/><path d="M19 48V16m26 1L19 37m13-10 15 21" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="19" cy="48" r="4.7"/><circle cx="45" cy="17" r="4.7"/><circle cx="47" cy="48" r="4.7"/></svg><strong>Kerfbound</strong></a>
-      <div class="top-status"><span class="connection" id="connection"><i></i><span>Forhåndsvisning</span></span></div></div>
-    <nav class="menu-bar" aria-label="Programmenu">
-      <details><summary>Fil</summary><div class="menu-items">
+  <div class="app-shell">
+    <aside class="sidebar" id="app-sidebar">
+      <div class="sidebar-brand"><a class="brand" href="/" aria-label="Kerfbound forside"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect x="1" y="1" width="62" height="62" rx="15" class="mark-tile"/><path d="M19 48V16m26 1L19 37m13-10 15 21" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="19" cy="48" r="4.7"/><circle cx="45" cy="17" r="4.7"/><circle cx="47" cy="48" r="4.7"/></svg><strong>Kerfbound</strong></a><button id="nav-toggle" type="button" class="nav-toggle" aria-controls="app-navigation" aria-expanded="false">Menu</button></div>
+      <nav class="menu-bar" id="app-navigation" aria-label="Programmenu">
+        <button type="button" data-view="design" aria-current="page"><span class="nav-icon" aria-hidden="true">▧</span>Arbejdsflade</button>
+        <button type="button" data-view="machine" class="laser-only"><span class="nav-icon" aria-hidden="true">⌖</span>Maskinstyring</button>
+        <button type="button" data-view="jobs" class="vinyl-only"><span class="nav-icon" aria-hidden="true">≡</span>Jobkø</button>
+        <div class="nav-divider"></div>
+        <details><summary>Fil</summary><div class="menu-items">
         <label class="project-open">Åbn projekt…<input id="project-file" type="file" accept=".kerfbound,application/json"></label>
         <button id="save-project" type="button" disabled>Gem projekt…</button>
         <button type="button" data-import-menu>Importér tegning…</button>
@@ -24,16 +27,19 @@
       <details><summary>Redigér</summary><div class="menu-items">
         <button type="button" data-tool="undo">Fortryd</button><button type="button" data-tool="redo">Gentag</button><button type="button" data-tool="duplicate">Duplikér element</button><button type="button" data-tool="remove-element">Fjern element</button>
       </div></details>
-      <details><summary>Vis</summary><div class="menu-items">
-        <button type="button" data-view="design">Arbejdsflade</button><button type="button" data-view="machine">Maskinstyring</button><button type="button" data-view="jobs" class="vinyl-only">Jobkø</button>
-      </div></details>
-      <button type="button" data-view="setup">Opsætning</button>
-    </nav>
-  </header>
-  <main>
-    <div class="page-title">
-      <h1>Skæreværksted</h1>
-    </div>
+
+        <div class="nav-divider"></div>
+        <button type="button" data-view="setup"><span class="nav-icon" aria-hidden="true">⚙</span>Opsætning</button>
+      </nav>
+    </aside>
+    <main>
+      <header class="workspace-header">
+        <h1 id="workspace-title">Arbejdsflade</h1>
+        <div class="workspace-controls"><div class="machine-tabs" role="group" aria-label="Vælg maskine">
+          <button id="mode-vinyl" class="secondary" type="button" aria-pressed="true">Vinyl</button>
+          <button id="mode-laser" class="secondary" type="button" aria-pressed="false">Laser</button>
+        </div><div class="top-status"><span class="connection" id="connection"><i></i><span>Forhåndsvisning</span></span></div></div>
+      </header>
     <section class="panel setup-panel" id="setup-panel" hidden>
       <div class="panel-head"><h2>Opsætning</h2></div>
       <div class="setup-body">
@@ -58,13 +64,6 @@
         </form>
       </div>
     </section>
-    <nav class="machine-tabs" aria-label="Vælg maskine">
-      <button id="mode-vinyl" class="secondary" type="button" aria-pressed="true">Vinylskæring</button>
-      <button id="mode-laser" class="secondary" type="button" aria-pressed="false">Laserskæring</button>
-      <span class="view-divider"></span>
-      <button type="button" class="secondary" data-view="design">Arbejdsflade</button>
-      <button type="button" class="secondary laser-only" data-view="machine">Maskinstyring</button>
-    </nav>
     <section class="panel laser-panel" id="laser-panel" aria-labelledby="laser-heading" hidden>
       <div class="panel-head"><h2 id="laser-heading">M81 · Laserstyring</h2><output id="laser-status">–</output></div>
       <div class="laser-grid">
@@ -226,7 +225,8 @@
       <div class="panel-head"><h2 id="jobs-title">Jobkø</h2><span id="job-count">0 klar</span></div>
       <div id="job-list"><p class="no-jobs">Ingen job i køen.</p></div>
     </section>
-  </main>
+    </main>
+  </div>
   <dialog id="laser-frame-dialog">
     <form method="dialog">
       <h2>Start laserens rammetest</h2>
