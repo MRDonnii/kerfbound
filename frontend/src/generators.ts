@@ -353,3 +353,95 @@ export function createQuickShape(
     },
   ];
 }
+
+// Curved text along an arc (returns individual rotated text glyphs grouped together)
+export function generateCurvedText(
+  text: string,
+  cx: number,
+  cy: number,
+  radius: number,
+  fontSize: number,
+  startAngleDeg: number,
+  spreadDeg: number,
+  layerId: number
+): CadShape[] {
+  const chars = Array.from(text);
+  if (chars.length === 0) return [];
+  const groupId = uid();
+  const step = chars.length > 1 ? spreadDeg / (chars.length - 1) : 0;
+  return chars.map((ch, idx) => {
+    const deg = startAngleDeg - spreadDeg / 2 + idx * step;
+    const rad = ((deg - 90) * Math.PI) / 180;
+    const x = cx + Math.cos(rad) * radius - fontSize * 0.3;
+    const y = cy + Math.sin(rad) * radius - fontSize * 0.5;
+    return {
+      id: uid(),
+      name: `Buetekst "${ch}"`,
+      kind: 'text',
+      layerId,
+      groupId,
+      rotation: deg,
+      x,
+      y,
+      text: ch,
+      fontSize,
+      fontFamily: 'sans-serif',
+      letterSpacing: 0,
+    };
+  });
+}
+
+// Code 39 Barcode generator (clean vector bars for laser engraving or vinyl cutting)
+const CODE39: Record<string, string> = {
+  '0': 'nnnwwnwnn', '1': 'wnnwnnnnw', '2': 'nnwwnnnnw', '3': 'wnwwnnnnn',
+  '4': 'nnnwwnnnw', '5': 'wnnwwnnnn', '6': 'nnwwwnnnn', '7': 'nnnwnnwnw',
+  '8': 'wnnwnnwnn', '9': 'nnwwnnwnn', A: 'wnnnnwnnw', B: 'nnwnnwnnw',
+  C: 'wnwnnwnnn', D: 'nnnnwwnnw', E: 'wnnnwwnnn', F: 'nnwnwwnnn',
+  G: 'nnnnnwwnw', H: 'wnnnnwwnn', I: 'nnwnnwwnn', J: 'nnnnwwwnn',
+  K: 'wnnnnnnww', L: 'nnwnnnnww', M: 'wnwnnnnwn', N: 'nnnnwnnww',
+  O: 'wnnnwnnwn', P: 'nnwnwnnwn', Q: 'nnnnnnwww', R: 'wnnnnnwwn',
+  S: 'nnwnnnwwn', T: 'nnnnwnwwn', U: 'wwnnnnnnw', V: 'nwwnnnnnw',
+  W: 'wwwnnnnnn', X: 'nwnnwnnnw', Y: 'wwnnwnnnn', Z: 'nwwnwnnnn',
+  '-': 'nwnnnnwnw', '.': 'wwnnnnwnn', ' ': 'nwwnnnwnn', '*': 'nwnnwnwnn',
+};
+
+export function generateBarcode(
+  rawText: string,
+  originX: number,
+  originY: number,
+  barHeight: number,
+  narrowWidth: number,
+  layerId: number
+): CadShape[] {
+  const clean = `*${rawText.toUpperCase().replace(/[^0-9A-Z.\- ]/g, '')}*`;
+  const groupId = uid();
+  const shapes: CadShape[] = [];
+  let x = originX;
+  const wide = narrowWidth * 2.5;
+
+  for (const ch of clean) {
+    const pattern = CODE39[ch];
+    if (!pattern) continue;
+    for (let i = 0; i < pattern.length; i++) {
+      const w = pattern[i] === 'w' ? wide : narrowWidth;
+      if (i % 2 === 0) {
+        shapes.push({
+          id: uid(),
+          name: `Stregkode`,
+          kind: 'rect',
+          layerId,
+          groupId,
+          rotation: 0,
+          x,
+          y: originY,
+          width: w,
+          height: barHeight,
+          cornerRadius: 0,
+        });
+      }
+      x += w;
+    }
+    x += narrowWidth; // inter-character gap
+  }
+  return shapes;
+}

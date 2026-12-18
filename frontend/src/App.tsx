@@ -22,6 +22,7 @@ import {
   uid,
 } from './geometry';
 import { loadImageAsync } from './imaging';
+import { parseDxfToShapes } from './dxf';
 import {
   CadShape,
   CameraCalibration,
@@ -55,6 +56,7 @@ import { CameraPanel } from './components/CameraPanel';
 import { GeneratorsModal } from './components/GeneratorsModal';
 import { ImageTraceModal } from './components/ImageTraceModal';
 import { HelpModal } from './components/HelpModal';
+import { SettingsModal } from './components/SettingsModal';
 
 type RightTab = 'layers' | 'laser' | 'library' | 'camera' | 'console';
 
@@ -80,34 +82,45 @@ export const App: React.FC = () => {
   const [cameraOverlay, setCameraOverlay] = useState(false);
   const [zoomFitNonce, setZoomFitNonce] = useState(0);
 
-  // Shapes + Undo/Redo
-  const [shapes, setShapes] = useState<CadShape[]>([
-    {
-      id: uid(),
-      name: 'Eksempelramme',
-      kind: 'rect',
-      layerId: 0,
-      rotation: 0,
-      x: 40,
-      y: 40,
-      width: 120,
-      height: 70,
-      cornerRadius: 6,
-    },
-    {
-      id: uid(),
-      name: 'Titeltekst',
-      kind: 'text',
-      layerId: 1,
-      rotation: 0,
-      x: 62,
-      y: 64,
-      text: 'Kerfbound',
-      fontSize: 18,
-      fontFamily: 'sans-serif',
-      letterSpacing: 0,
-    },
-  ]);
+  // Shapes + Undo/Redo (auto-restored from localStorage)
+  const [shapes, setShapes] = useState<CadShape[]>(() => {
+    try {
+      const saved = localStorage.getItem('kerfbound-autosave-v2');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [
+      {
+        id: uid(),
+        name: 'Eksempelramme',
+        kind: 'rect',
+        layerId: 0,
+        rotation: 0,
+        x: 40,
+        y: 40,
+        width: 120,
+        height: 70,
+        cornerRadius: 6,
+      },
+      {
+        id: uid(),
+        name: 'Titeltekst',
+        kind: 'text',
+        layerId: 1,
+        rotation: 0,
+        x: 62,
+        y: 64,
+        text: 'Kerfbound',
+        fontSize: 18,
+        fontFamily: 'sans-serif',
+        letterSpacing: 0,
+      },
+    ];
+  });
   const [history, setHistory] = useState<CadShape[][]>([]);
   const [future, setFuture] = useState<CadShape[][]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -123,6 +136,7 @@ export const App: React.FC = () => {
   const [tools, setTools] = useState<ToolsStatus | null>(null);
   const [network, setNetwork] = useState<NetworkInfo | null>(null);
   const [networkOpen, setNetworkOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [generatorsOpen, setGeneratorsOpen] = useState(false);
   const [traceTarget, setTraceTarget] = useState<ImageShape | null>(null);
   const [helpState, setHelpState] = useState<{ open: boolean; topicId: string | null }>({
@@ -177,6 +191,16 @@ export const App: React.FC = () => {
       setShapes(next);
       return rest;
     });
+  }, [shapes]);
+
+  // Auto-save vector shapes to localStorage
+  useEffect(() => {
+    try {
+      const compact = shapes.filter((s) => s.kind !== 'image' || s.dataUrl.length < 300_000);
+      localStorage.setItem('kerfbound-autosave-v2', JSON.stringify(compact));
+    } catch {
+      // ignore quota
+    }
   }, [shapes]);
 
   // Initial load + polling
@@ -244,6 +268,12 @@ export const App: React.FC = () => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
         e.preventDefault();
         handleDuplicate();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        if (e.shiftKey) handleUngroup();
+        else handleGroup();
         return;
       }
       if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -386,6 +416,19 @@ export const App: React.FC = () => {
     notify('Svejste valgte former til én kontur');
   };
 
+  const handleGroup = () => {
+    if (selectedIds.length < 2) return;
+    const gid = uid();
+    commitShapes(shapes.map((s) => (selectedIds.includes(s.id) ? { ...s, groupId: gid } : s)));
+    notify(`Grupperede ${selectedIds.length} objekter`);
+  };
+
+  const handleUngroup = () => {
+    if (selectedIds.length === 0) return;
+    commitShapes(shapes.map((s) => (selectedIds.includes(s.id) ? { ...s, groupId: undefined } : s)));
+    notify('Opløste gruppe');
+  };
+
   const handleConvertToPath = () => {
     commitShapes(
       shapes.map((s) => (selectedIds.includes(s.id) ? convertToPath(s) : s))
@@ -442,9 +485,12 @@ export const App: React.FC = () => {
 
   const handleImportSvg = async (file: File) => {
     const text = await file.text();
-    const imported = parseSvgToShapes(text, activeLayerId);
+    const isDxf = file.name.toLowerCase().endsWith('.dxf');
+    const imported = isDxf
+      ? parseDxfToShapes(text, activeLayerId)
+      : parseSvgToShapes(text, activeLayerId);
     if (imported.length === 0) {
-      notify('Ingen vektorformer fundet i SVG-filen');
+      notify(`Ingen vektorformer fundet i ${isDxf ? 'DXF' : 'SVG'}-filen`);
       return;
     }
     commitShapes([...shapes, ...imported]);
@@ -609,6 +655,7 @@ export const App: React.FC = () => {
         vinyl={vinylStatus}
         network={network}
         onOpenNetwork={() => setNetworkOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
         onOpenHelp={openHelp}
         version={version}
       />
@@ -625,6 +672,8 @@ export const App: React.FC = () => {
         onAlign={handleAlign}
         onOffset={handleOffset}
         onWeld={handleWeld}
+        onGroup={handleGroup}
+        onUngroup={handleUngroup}
         onConvertToPath={handleConvertToPath}
         onDuplicate={handleDuplicate}
         onDelete={() => {
@@ -975,6 +1024,49 @@ export const App: React.FC = () => {
           initialTopicId={helpState.topicId}
           onClose={() => setHelpState({ open: false, topicId: null })}
         />
+      )}
+
+      {settingsOpen && (
+        <SettingsModal
+          laser={laser}
+          version={version}
+          onRefresh={refreshHardware}
+          onOpenHelp={openHelp}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {laser?.frame_running && laser.frame_live && laser.frame_live.total > 0 && (
+        <div
+          style={{
+            position: 'fixed',
+            bottom: 42,
+            right: 374,
+            background: '#151b26',
+            border: '1px solid var(--accent)',
+            borderRadius: 8,
+            padding: '8px 12px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            zIndex: 150,
+            boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+          }}
+        >
+          <span style={{ fontSize: 12, fontWeight: 600 }}>Laser kører:</span>
+          <div style={{ width: 140, height: 8, background: '#0b0e14', borderRadius: 99, overflow: 'hidden' }}>
+            <div
+              style={{
+                width: `${Math.min(100, Math.round((laser.frame_live.completed / laser.frame_live.total) * 100))}%`,
+                height: '100%',
+                background: 'var(--accent)',
+              }}
+            />
+          </div>
+          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11 }}>
+            {Math.round((laser.frame_live.completed / laser.frame_live.total) * 100)}%
+          </span>
+        </div>
       )}
 
       {toast && <div className="toast">{toast}</div>}

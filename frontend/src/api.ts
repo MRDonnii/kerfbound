@@ -28,6 +28,13 @@ export const api = {
   getVersion: () => apiJson<{ version: string }>('/api/version'),
   getStatus: () => apiJson<SystemStatus>('/api/status'),
   getSerialPorts: () => apiJson<{ path: string; target: string | null }[]>('/api/serial-ports'),
+  checkUpdate: () => apiJson<Record<string, unknown>>('/api/update'),
+  startUpdate: () => apiJson<Record<string, unknown>>('/api/update', { method: 'POST' }),
+  saveLaserSetup: (payload: Record<string, unknown>) =>
+    apiJson<Record<string, unknown>>('/api/laser/setup', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   getNetwork: () => apiJson<NetworkInfo>('/api/network'),
   setNetwork: (payload: {
     method: 'auto' | 'manual';

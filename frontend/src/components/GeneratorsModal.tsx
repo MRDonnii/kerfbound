@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
-import { Box, Flame, Grid3X3, Play, Sparkles, X } from 'lucide-react';
+import { Barcode, Box, Flame, Grid3X3, Play, Sparkles, Type, X } from 'lucide-react';
 import {
   BoxMakerParams,
   MaterialTestParams,
   createQuickShape,
+  generateBarcode,
+  generateCurvedText,
   generateFingerBox,
   generateGridArray,
   generateMaterialTestGcode,
@@ -12,7 +14,7 @@ import {
 import { CadShape, LaserJobOptions } from '../types';
 import { InfoButton } from './HelpModal';
 
-type GenTab = 'mattest' | 'box' | 'array' | 'shapes';
+type GenTab = 'mattest' | 'box' | 'array' | 'curved' | 'barcode' | 'shapes';
 
 interface Props {
   initialTab?: GenTab;
@@ -67,6 +69,8 @@ export const GeneratorsModal: React.FC<Props> = ({
   });
 
   const [arr, setArr] = useState({ rows: 3, cols: 4, gapX: 5, gapY: 5 });
+  const [curved, setCurved] = useState({ text: 'KERFBOUND STUDIO', radius: 55, fontSize: 12, spread: 140 });
+  const [barcode, setBarcode] = useState({ text: 'KERF-2026', height: 22, narrow: 0.6 });
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -93,10 +97,16 @@ export const GeneratorsModal: React.FC<Props> = ({
             <Box size={13} /> Box Maker
           </button>
           <button className={`dock-tab ${tab === 'array' ? 'active' : ''}`} onClick={() => setTab('array')}>
-            <Grid3X3 size={13} /> Array / Gitter
+            <Grid3X3 size={13} /> Array
+          </button>
+          <button className={`dock-tab ${tab === 'curved' ? 'active' : ''}`} onClick={() => setTab('curved')}>
+            <Type size={13} /> Buetekst
+          </button>
+          <button className={`dock-tab ${tab === 'barcode' ? 'active' : ''}`} onClick={() => setTab('barcode')}>
+            <Barcode size={13} /> Stregkode
           </button>
           <button className={`dock-tab ${tab === 'shapes' ? 'active' : ''}`} onClick={() => setTab('shapes')}>
-            <Sparkles size={13} /> Hurtigformer
+            <Sparkles size={13} /> Former
           </button>
         </div>
 
@@ -254,6 +264,78 @@ export const GeneratorsModal: React.FC<Props> = ({
                   }}
                 >
                   <Grid3X3 size={14} /> Opret gitter-kopier
+                </button>
+              </div>
+            </>
+          )}
+
+          {tab === 'curved' && (
+            <>
+              <div className="field">
+                <label>Tekst langs cirkelbue</label>
+                <input type="text" value={curved.text} onChange={(e) => setCurved({ ...curved, text: e.target.value })} />
+              </div>
+              <div className="form-grid">
+                <div className="field">
+                  <label>Radius (mm)</label>
+                  <input type="number" min={15} max={300} value={curved.radius} onChange={(e) => setCurved({ ...curved, radius: Number(e.target.value) || 50 })} />
+                </div>
+                <div className="field">
+                  <label>Skriftstørrelse (mm)</label>
+                  <input type="number" min={4} max={80} value={curved.fontSize} onChange={(e) => setCurved({ ...curved, fontSize: Number(e.target.value) || 12 })} />
+                </div>
+                <div className="field">
+                  <label>Vinkelspredning (°)</label>
+                  <input type="number" min={20} max={340} value={curved.spread} onChange={(e) => setCurved({ ...curved, spread: Number(e.target.value) || 140 })} />
+                </div>
+              </div>
+              <div className="row" style={{ justifyContent: 'flex-end' }}>
+                <button
+                  className="btn btn-primary"
+                  disabled={!curved.text.trim()}
+                  onClick={() => {
+                    onAddShapes(
+                      generateCurvedText(curved.text, 160, 140, curved.radius, curved.fontSize, 0, curved.spread, activeLayerId),
+                      `Buetekst "${curved.text}"`
+                    );
+                    onClose();
+                  }}
+                >
+                  <Type size={14} /> Indsæt buetekst
+                </button>
+              </div>
+            </>
+          )}
+
+          {tab === 'barcode' && (
+            <>
+              <div className="field">
+                <label>Kode (A–Z, 0–9, - og . · Code 39)</label>
+                <input type="text" value={barcode.text} onChange={(e) => setBarcode({ ...barcode, text: e.target.value })} />
+              </div>
+              <div className="form-grid">
+                <div className="field">
+                  <label>Streg-højde (mm)</label>
+                  <input type="number" min={8} max={100} value={barcode.height} onChange={(e) => setBarcode({ ...barcode, height: Number(e.target.value) || 20 })} />
+                </div>
+                <div className="field">
+                  <label>Smal stregbredde (mm)</label>
+                  <input type="number" step={0.1} min={0.25} max={3} value={barcode.narrow} onChange={(e) => setBarcode({ ...barcode, narrow: Number(e.target.value) || 0.6 })} />
+                </div>
+              </div>
+              <div className="row" style={{ justifyContent: 'flex-end' }}>
+                <button
+                  className="btn btn-primary"
+                  disabled={!barcode.text.trim()}
+                  onClick={() => {
+                    onAddShapes(
+                      generateBarcode(barcode.text, 40, 40, barcode.height, barcode.narrow, activeLayerId),
+                      `Stregkode "${barcode.text}"`
+                    );
+                    onClose();
+                  }}
+                >
+                  <Barcode size={14} /> Indsæt stregkode
                 </button>
               </div>
             </>

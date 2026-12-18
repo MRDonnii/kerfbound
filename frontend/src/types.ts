@@ -56,6 +56,7 @@ export interface BaseShape {
   name: string;
   layerId: number; // 0..29 (C00..C29)
   rotation: number; // degrees
+  groupId?: string;
   locked?: boolean;
   hidden?: boolean;
 }
@@ -157,6 +158,7 @@ export interface LayerConfig {
   tabsEnabled: boolean;
   tabSpacing: number; // mm
   tabSize: number; // mm
+  leadIn?: number; // mm
 }
 
 export interface VinylConfig {

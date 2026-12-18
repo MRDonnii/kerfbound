@@ -190,17 +190,16 @@ export const HELP_TOPICS: HelpTopic[] = [
   },
   {
     id: 'box-maker-array',
-    title: 'Box Maker (Kassegenerator), Array & Hurtigformer',
+    title: 'Box Maker, Array, Buetekst, Stregkode & DXF',
     category: 'cad',
-    summary: 'Generér fingersamlede laserkasser, gitter-kopier og færdige nøgleringe på få sekunder.',
-    keywords: ['box maker', 'kasse', 'fingersamling', 'array', 'gitter', 'kopier', 'hurtigformer', 'nøglering', 'stjerne', 'hjerte'],
+    summary: 'Generér fingersamlede laserkasser, gitter-kopier, tekst langs bue, Code 39 stregkoder og importér DXF fra CAD.',
+    keywords: ['box maker', 'kasse', 'fingersamling', 'array', 'gitter', 'kopier', 'hurtigformer', 'nøglering', 'stjerne', 'hjerte', 'buetekst', 'curved', 'stregkode', 'barcode', 'dxf', 'gruppér'],
     whatItDoes:
-      'Indbyggede generatorer der sparer dig for manuel konstruktion af kasser, serie-oplæg og standardformer.',
+      'Indbyggede generatorer og CAD-import der sparer dig for manuel konstruktion af kasser, runde logoer, serie-oplæg og tekniske DXF-tegninger.',
     steps: [
-      'Klik på "Værktøjer" i topbaren.',
-      'Box Maker: Indtast bredde, dybde, højde, materialetykkelse (fx 3.0 mm) og fingerbredde → alle 5 eller 6 kassesider indsættes klar til skæring.',
-      'Array / Gitter: Markér et objekt først, vælg rækker × kolonner og mm-afstand → perfekt til bordskånere, skilte eller klistermærke-ark.',
-      'Hurtigformer: Indsæt færdig nøglering (med 5 mm ophængshul), stjerne, hjerte, skjold eller pil.',
+      'Klik på "Værktøjer" i topbaren for Box Maker, Array, Buetekst (tekst langs cirkel), Code 39 Stregkode og Hurtigformer.',
+      'Klik på "SVG/DXF" i topbaren for at importere både SVG-filer og DXF-tegninger direkte fra Fusion 360, FreeCAD eller AutoCAD.',
+      'Markér flere objekter og tryk Ctrl+G for at gruppere dem (eller Ctrl+Shift+G for at opløse gruppen igen).',
     ],
   },
   {

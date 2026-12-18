@@ -11,6 +11,7 @@ import {
   Play,
   Save,
   Scissors,
+  Settings,
   Sparkles,
   Upload,
 } from 'lucide-react';
@@ -34,6 +35,7 @@ interface Props {
   vinyl: SystemStatus | null;
   network: NetworkInfo | null;
   onOpenNetwork: () => void;
+  onOpenSettings: () => void;
   onOpenHelp: (topicId?: string) => void;
   version: string;
 }
@@ -56,6 +58,7 @@ export const TopBar: React.FC<Props> = ({
   vinyl,
   network,
   onOpenNetwork,
+  onOpenSettings,
   onOpenHelp,
   version,
 }) => {
@@ -109,9 +112,9 @@ export const TopBar: React.FC<Props> = ({
         <button
           className="btn"
           onClick={() => svgInputRef.current?.click()}
-          title="Importér SVG-tegning"
+          title="Importér SVG- eller DXF-tegning"
         >
-          <Upload size={14} /> SVG
+          <Upload size={14} /> SVG/DXF
         </button>
         <button
           className="btn"
@@ -142,7 +145,7 @@ export const TopBar: React.FC<Props> = ({
         <input
           ref={svgInputRef}
           type="file"
-          accept=".svg,image/svg+xml"
+          accept=".svg,.dxf,image/svg+xml"
           hidden
           onChange={(e) => {
             const f = e.target.files?.[0];
@@ -195,6 +198,14 @@ export const TopBar: React.FC<Props> = ({
           {network?.ip
             ? `${network.method === 'manual' ? 'Fast' : 'DHCP'} · ${network.ip}`
             : 'Netværk'}
+        </button>
+
+        <button
+          className="btn btn-icon btn-ghost"
+          onClick={onOpenSettings}
+          title="Maskin- & GRBL-indstillinger"
+        >
+          <Settings size={15} />
         </button>
 
         <button

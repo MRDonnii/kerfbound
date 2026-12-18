@@ -945,12 +945,42 @@ export function generateLaserGcode(
     if (!layer || !layer.output) continue;
     const rawShapes = visibleShapes.filter((s) => s.layerId === lid);
 
-    // Path optimization: smaller inner shapes first, then nearest-neighbor order
-    const sortedShapes = [...rawShapes].sort((a, b) => {
-      const ba = getShapeBounds(a);
-      const bb = getShapeBounds(b);
-      return ba.width * ba.height - bb.width * bb.height;
-    });
+    // Path optimization: smaller inner shapes first, then nearest-neighbor TSP
+    const areaOf = (s: CadShape) => {
+      const b = getShapeBounds(s);
+      return b.width * b.height;
+    };
+    const medianArea =
+      rawShapes.length > 1
+        ? [...rawShapes].map(areaOf).sort((a, b) => a - b)[Math.floor(rawShapes.length / 2)]
+        : Infinity;
+
+    const tspOrder = (bucket: CadShape[], startPos: Point): CadShape[] => {
+      const rem = [...bucket];
+      const ordered: CadShape[] = [];
+      let pos = startPos;
+      while (rem.length > 0) {
+        let bestIdx = 0;
+        let bestD = Infinity;
+        for (let i = 0; i < rem.length; i++) {
+          const b = getShapeBounds(rem[i]);
+          const d = Math.hypot(b.minX - pos.x, b.minY - pos.y);
+          if (d < bestD) {
+            bestD = d;
+            bestIdx = i;
+          }
+        }
+        const picked = rem.splice(bestIdx, 1)[0];
+        ordered.push(picked);
+        const pb = getShapeBounds(picked);
+        pos = { x: pb.minX, y: pb.minY };
+      }
+      return ordered;
+    };
+
+    const inner = rawShapes.filter((s) => areaOf(s) < medianArea);
+    const outer = rawShapes.filter((s) => areaOf(s) >= medianArea);
+    const sortedShapes = [...tspOrder(inner, state.cur), ...tspOrder(outer, state.cur)];
 
     const sVal = Math.round((layer.power / 100) * options.maxS);
     const speed = Math.max(10, layer.speed);
@@ -975,7 +1005,23 @@ export function generateLaserGcode(
             layer.kerf !== 0 ? offsetPolyline(poly.points, poly.closed, layer.kerf) : poly.points;
           if (pts.length < 2) continue;
 
-          if (layer.mode === 'fill' && poly.closed) {
+          if (layer.mode === 'offset-fill' && poly.closed) {
+            // Concentric inward rings (LightBurn Offset Fill)
+            const interval = Math.max(0.08, layer.lineInterval || 0.15);
+            let ring = pts;
+            const b = getShapeBounds(shape);
+            const maxRings = Math.min(80, Math.ceil(Math.min(b.width, b.height) / (2 * interval)));
+            for (let rIdx = 0; rIdx < maxRings; rIdx++) {
+              if (ring.length < 3) break;
+              emitLineWithTabs(ring, true, { ...layer, tabsEnabled: false }, sVal, speed, laserCmd, toMachine, lines, segments, state);
+              const nextRing = offsetPolyline(ring, true, -interval);
+              // Stop if ring collapsed or inverted
+              if (Math.abs(signedArea(nextRing)) < 0.25 || signedArea(nextRing) * signedArea(ring) <= 0) {
+                break;
+              }
+              ring = nextRing;
+            }
+          } else if (layer.mode === 'fill' && poly.closed) {
             const fillSegs = generateScanlineFill(pts, layer.lineInterval, layer.fillAngle);
             const overscanMm = Math.max(0, (layer.overscan / 100) * 40);
             for (const [a, b] of fillSegs) {

@@ -318,14 +318,17 @@ export const CadCanvas: React.FC<Props> = ({
 
       const hit = hitTestShape(rawMm);
       if (hit) {
+        const groupMembers = hit.groupId
+          ? shapes.filter((s) => s.groupId === hit.groupId).map((s) => s.id)
+          : [hit.id];
         let nextSel = selectedIds;
         if (e.shiftKey) {
           nextSel = selectedIds.includes(hit.id)
-            ? selectedIds.filter((id) => id !== hit.id)
-            : [...selectedIds, hit.id];
+            ? selectedIds.filter((id) => !groupMembers.includes(id))
+            : Array.from(new Set([...selectedIds, ...groupMembers]));
           onSelectIds(nextSel);
         } else if (!selectedIds.includes(hit.id)) {
-          nextSel = [hit.id];
+          nextSel = groupMembers;
           onSelectIds(nextSel);
         }
         dragRef.current = {

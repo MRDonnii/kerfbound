@@ -10,6 +10,7 @@ import {
   FlipHorizontal2,
   FlipVertical2,
   Grid,
+  Group,
   Lock,
   Maximize2,
   Merge,
@@ -18,6 +19,7 @@ import {
   SquareDashed,
   Trash2,
   Undo2,
+  Ungroup,
   Unlock,
 } from 'lucide-react';
 import { Bounds } from '../types';
@@ -34,6 +36,8 @@ interface Props {
   onAlign: (dir: 'left' | 'cx' | 'right' | 'top' | 'cy' | 'bottom') => void;
   onOffset: () => void;
   onWeld: () => void;
+  onGroup: () => void;
+  onUngroup: () => void;
   onConvertToPath: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
@@ -58,6 +62,8 @@ export const TransformBar: React.FC<Props> = ({
   onAlign,
   onOffset,
   onWeld,
+  onGroup,
+  onUngroup,
   onConvertToPath,
   onDuplicate,
   onDelete,
@@ -179,6 +185,12 @@ export const TransformBar: React.FC<Props> = ({
       </button>
       <button className="btn" disabled={selectionCount < 2} onClick={onWeld} title="Svejs / kombinér valgte former">
         <Merge size={13} /> Svejs
+      </button>
+      <button className="btn btn-icon btn-ghost" disabled={selectionCount < 2} onClick={onGroup} title="Gruppér valgte (Ctrl+G)">
+        <Group size={14} />
+      </button>
+      <button className="btn btn-icon btn-ghost" disabled={!hasSel} onClick={onUngroup} title="Opløs gruppe (Ctrl+Shift+G)">
+        <Ungroup size={14} />
       </button>
       <button className="btn btn-ghost" disabled={!hasSel} onClick={onConvertToPath} title="Konvertér til redigerbar sti (noder)">
         <Spline size={13} /> Til sti
