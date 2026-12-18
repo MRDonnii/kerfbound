@@ -10,7 +10,7 @@ import {
   ToolId,
   VinylConfig,
 } from '../types';
-import { getDitheredPreviewCanvas } from '../imaging';
+import { getDitheredPreviewCanvas, warpCameraImageWithQuad } from '../imaging';
 import {
   getOriginPoint,
   getSelectionBounds,
@@ -327,6 +327,10 @@ export const CadCanvas: React.FC<Props> = ({
 
       const hit = hitTestShape(rawMm);
       if (hit) {
+        if (hit.locked) {
+          onSelectIds([hit.id]);
+          return;
+        }
         const groupMembers = hit.groupId
           ? shapes.filter((s) => s.groupId === hit.groupId).map((s) => s.id)
           : [hit.id];
@@ -404,7 +408,7 @@ export const CadCanvas: React.FC<Props> = ({
       const dx = mm.x - drag.startMm.x;
       const dy = mm.y - drag.startMm.y;
       const next = drag.origShapes.map((s) =>
-        selectedIds.includes(s.id) ? moveShape(s, dx, dy) : s
+        selectedIds.includes(s.id) && !s.locked ? moveShape(s, dx, dy) : s
       );
       onPreviewShapes(next);
       return;
@@ -571,17 +575,22 @@ export const CadCanvas: React.FC<Props> = ({
     ctx.fillStyle = mode === 'laser' ? '#10151e' : '#0e171c';
     ctx.fillRect(bx, by, bw, bh);
 
-    // Optional live camera overlay inside bed (with calibration)
+    // Optional live camera overlay inside bed (with 4-point perspective warp or offset/scale)
     if (cameraOverlay && mode === 'laser' && camImgRef.current) {
       ctx.save();
       ctx.globalAlpha = cameraCalibration.opacity;
-      const cx = bx + (bedW / 2 + cameraCalibration.offsetX) * view.scale;
-      const cy = by + (bedH / 2 + cameraCalibration.offsetY) * view.scale;
-      const dw = bw * cameraCalibration.scaleX;
-      const dh = bh * cameraCalibration.scaleY;
-      ctx.translate(cx, cy);
-      ctx.scale(cameraCalibration.flipX ? -1 : 1, cameraCalibration.flipY ? -1 : 1);
-      ctx.drawImage(camImgRef.current, -dw / 2, -dh / 2, dw, dh);
+      if (cameraCalibration.quad && cameraCalibration.quad.length === 4) {
+        const warped = warpCameraImageWithQuad(camImgRef.current, cameraCalibration.quad);
+        ctx.drawImage(warped, bx, by, bw, bh);
+      } else {
+        const cx = bx + (bedW / 2 + cameraCalibration.offsetX) * view.scale;
+        const cy = by + (bedH / 2 + cameraCalibration.offsetY) * view.scale;
+        const dw = bw * cameraCalibration.scaleX;
+        const dh = bh * cameraCalibration.scaleY;
+        ctx.translate(cx, cy);
+        ctx.scale(cameraCalibration.flipX ? -1 : 1, cameraCalibration.flipY ? -1 : 1);
+        ctx.drawImage(camImgRef.current, -dw / 2, -dh / 2, dw, dh);
+      }
       ctx.restore();
     }
 

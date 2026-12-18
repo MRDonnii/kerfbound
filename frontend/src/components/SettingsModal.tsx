@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Cpu, RefreshCw, Save, Settings, Usb, X } from 'lucide-react';
+import { Bell, Cpu, History, RefreshCw, Save, Send, Settings, Usb, X } from 'lucide-react';
 import { api } from '../api';
-import { LaserView } from '../types';
+import { JobHistoryEntry, LaserView, NotifyConfig } from '../types';
 import { InfoButton } from './HelpModal';
 
 interface Props {
@@ -33,8 +33,10 @@ export const SettingsModal: React.FC<Props> = ({
   onOpenHelp,
   onClose,
 }) => {
-  const [tab, setTab] = useState<'grbl' | 'usb' | 'system'>('grbl');
+  const [tab, setTab] = useState<'grbl' | 'usb' | 'history' | 'system'>('grbl');
   const [ports, setPorts] = useState<{ path: string; target: string | null }[]>([]);
+  const [history, setHistory] = useState<JobHistoryEntry[]>([]);
+  const [notifyCfg, setNotifyCfg] = useState<NotifyConfig>({ enabled: false, webhook_url: '' });
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -45,6 +47,8 @@ export const SettingsModal: React.FC<Props> = ({
 
   useEffect(() => {
     loadPorts();
+    api.getJobHistory().then((h) => Array.isArray(h) && setHistory(h)).catch(() => {});
+    api.getNotifyConfig().then(setNotifyCfg).catch(() => {});
     if (laser?.profile?.settings) {
       const init: Record<string, string> = {};
       for (const k of Object.keys(GRBL_LABELS)) {
@@ -93,6 +97,9 @@ export const SettingsModal: React.FC<Props> = ({
           </button>
           <button className={`dock-tab ${tab === 'usb' ? 'active' : ''}`} onClick={() => setTab('usb')}>
             <Usb size={13} /> USB-porte
+          </button>
+          <button className={`dock-tab ${tab === 'history' ? 'active' : ''}`} onClick={() => setTab('history')}>
+            <History size={13} /> Historik &amp; Besked
           </button>
           <button className={`dock-tab ${tab === 'system' ? 'active' : ''}`} onClick={() => setTab('system')}>
             <Settings size={13} /> System &amp; Info
@@ -206,6 +213,105 @@ export const SettingsModal: React.FC<Props> = ({
                   ))}
                 </div>
               )}
+            </>
+          )}
+
+          {tab === 'history' && (
+            <>
+              <div className="card">
+                <div className="card-title">
+                  <span className="row"><Bell size={12} /> Færdig-notifikation (Webhook / Home Assistant)</span>
+                </div>
+                <label className="row" style={{ cursor: 'pointer', fontSize: 12 }}>
+                  <input
+                    type="checkbox"
+                    checked={notifyCfg.enabled}
+                    onChange={(e) => setNotifyCfg({ ...notifyCfg, enabled: e.target.checked })}
+                  />
+                  Send besked når et laser- eller vinyljob afslutter
+                </label>
+                <div className="field">
+                  <label>Webhook URL (fx Home Assistant automation webhook)</label>
+                  <input
+                    type="url"
+                    placeholder="http://10.0.0.25:8123/api/webhook/kerfbound_done"
+                    value={notifyCfg.webhook_url}
+                    onChange={(e) => setNotifyCfg({ ...notifyCfg, webhook_url: e.target.value })}
+                  />
+                </div>
+                <div className="row">
+                  <button
+                    className="btn btn-primary"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await api.saveNotifyConfig(notifyCfg);
+                        setMsg('Notifikationsopsætning gemt på Pi.');
+                      } catch (e) {
+                        setMsg(`Fejl: ${(e as Error).message}`);
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    <Save size={12} /> Gem opsætning
+                  </button>
+                  <button
+                    className="btn"
+                    disabled={busy || !notifyCfg.webhook_url.trim()}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await api.saveNotifyConfig(notifyCfg);
+                        await api.testNotify();
+                        setMsg('Test-notifikation sendt!');
+                      } catch (e) {
+                        setMsg(`Fejl: ${(e as Error).message}`);
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    <Send size={12} /> Send test
+                  </button>
+                </div>
+              </div>
+
+              <div className="card">
+                <div className="card-title">
+                  <span>Seneste kørte jobs ({history.length})</span>
+                </div>
+                {history.length === 0 ? (
+                  <div style={{ color: 'var(--text-dim)', fontSize: 12 }}>Ingen jobs logget endnu.</div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    {history.slice(0, 25).map((h) => (
+                      <div
+                        key={h.id}
+                        className="row-between"
+                        style={{
+                          background: 'var(--bg-input)',
+                          border: '1px solid var(--border)',
+                          borderRadius: 6,
+                          padding: '6px 9px',
+                          fontSize: 11,
+                        }}
+                      >
+                        <span>
+                          <strong style={{ color: h.machine === 'laser' ? '#fdba74' : '#67e8f9', marginRight: 6 }}>
+                            {h.machine === 'laser' ? 'LASER' : 'VINYL'}
+                          </strong>
+                          {h.name}
+                        </span>
+                        <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
+                          {Math.round(h.durationSec)}s · {new Date(h.timestamp).toLocaleTimeString('da-DK', { hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </>
           )}
 

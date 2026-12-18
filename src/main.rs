@@ -198,6 +198,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/materials", get(get_materials).post(save_materials))
         .route("/api/vinyl/archive", get(get_vinyl_archive).post(save_vinyl_archive))
         .route("/api/vinyl/archive/{id}", post(delete_vinyl_archive))
+        .route("/api/history", get(get_job_history).post(add_job_history))
+        .route("/api/notify", get(get_notify_config).post(save_notify_config))
+        .route("/api/notify/test", post(test_notify))
         .route("/api/laser", get(laser_cached))
         .route("/api/laser/status", get(laser_status))
         .route("/api/laser/read", post(laser_read))
@@ -1639,4 +1642,105 @@ async fn delete_vinyl_archive(
         .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     fs::write(&path, text).map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(serde_json::Value::Array(list)))
+}
+
+async fn get_job_history(State(app): State<App>) -> Result<Json<serde_json::Value>, ApiError> {
+    let path = app.0.data.join("job-history.json");
+    match fs::read_to_string(&path) {
+        Ok(text) => Ok(Json(
+            serde_json::from_str(&text).unwrap_or_else(|_| serde_json::json!([])),
+        )),
+        Err(_) => Ok(Json(serde_json::json!([]))),
+    }
+}
+
+async fn add_job_history(
+    State(app): State<App>,
+    Json(entry): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let path = app.0.data.join("job-history.json");
+    let mut list: Vec<serde_json::Value> = fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    list.insert(0, entry.clone());
+    if list.len() > 100 {
+        list.truncate(100);
+    }
+    let text = serde_json::to_string_pretty(&list)
+        .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    fs::write(&path, text).map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    // Trigger optional webhook notification in background when a job completes
+    let notify_path = app.0.data.join("notify.json");
+    if let Ok(cfg_text) = fs::read_to_string(&notify_path)
+        && let Ok(cfg) = serde_json::from_str::<serde_json::Value>(&cfg_text)
+        && cfg.get("enabled").and_then(|v| v.as_bool()) == Some(true)
+        && let Some(url) = cfg.get("webhook_url").and_then(|v| v.as_str())
+        && !url.trim().is_empty()
+    {
+        let url = url.trim().to_string();
+        let payload = serde_json::to_string(&entry).unwrap_or_else(|_| "{}".to_string());
+        thread::spawn(move || {
+            let _ = std::process::Command::new("curl")
+                .args(["-sS", "-m", "5", "-X", "POST", "-H", "Content-Type: application/json", "-d", &payload, &url])
+                .output();
+        });
+    }
+
+    Ok(Json(serde_json::Value::Array(list)))
+}
+
+async fn get_notify_config(State(app): State<App>) -> Result<Json<serde_json::Value>, ApiError> {
+    let path = app.0.data.join("notify.json");
+    match fs::read_to_string(&path) {
+        Ok(text) => Ok(Json(
+            serde_json::from_str(&text)
+                .unwrap_or_else(|_| serde_json::json!({"enabled": false, "webhook_url": ""})),
+        )),
+        Err(_) => Ok(Json(serde_json::json!({"enabled": false, "webhook_url": ""}))),
+    }
+}
+
+async fn save_notify_config(
+    State(app): State<App>,
+    Json(val): Json<serde_json::Value>,
+) -> Result<StatusCode, ApiError> {
+    let path = app.0.data.join("notify.json");
+    let text = serde_json::to_string_pretty(&val)
+        .map_err(|e| error(StatusCode::BAD_REQUEST, e.to_string()))?;
+    fs::write(&path, text).map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn test_notify(State(app): State<App>) -> Result<StatusCode, ApiError> {
+    let path = app.0.data.join("notify.json");
+    let cfg_text = fs::read_to_string(&path)
+        .map_err(|_| error(StatusCode::BAD_REQUEST, "Gem en webhook-URL først."))?;
+    let cfg: serde_json::Value = serde_json::from_str(&cfg_text)
+        .map_err(|_| error(StatusCode::BAD_REQUEST, "Ugyldig notifikationsopsætning."))?;
+    let url = cfg
+        .get("webhook_url")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| error(StatusCode::BAD_REQUEST, "Webhook-URL mangler."))?
+        .to_string();
+    let payload = serde_json::json!({
+        "event": "kerfbound_test",
+        "message": "Testbesked fra Kerfbound Studio på Raspberry Pi."
+    })
+    .to_string();
+    tokio::task::spawn_blocking(move || {
+        let out = std::process::Command::new("curl")
+            .args(["-sS", "-m", "6", "-X", "POST", "-H", "Content-Type: application/json", "-d", &payload, &url])
+            .output()
+            .map_err(|e| error(StatusCode::BAD_GATEWAY, format!("curl fejlede: {e}")))?;
+        if !out.status.success() {
+            return Err(error(StatusCode::BAD_GATEWAY, "Webhook returnerede en fejl."));
+        }
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+    .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "Test fejlede."))?
 }

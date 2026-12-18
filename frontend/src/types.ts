@@ -29,6 +29,21 @@ export interface CameraCalibration {
   scaleY: number; // 0.5..1.5
   flipX: boolean;
   flipY: boolean;
+  quad?: [Point, Point, Point, Point] | null; // 4 normalized corners (0..1) TL, TR, BR, BL
+}
+
+export interface JobHistoryEntry {
+  id: string;
+  machine: MachineMode;
+  name: string;
+  timestamp: number;
+  durationSec: number;
+  status: 'done' | 'stopped' | 'queued';
+}
+
+export interface NotifyConfig {
+  enabled: boolean;
+  webhook_url: string;
 }
 
 export type StartFrom = 'absolute' | 'user-origin' | 'current';

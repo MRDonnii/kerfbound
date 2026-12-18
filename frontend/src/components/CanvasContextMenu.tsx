@@ -47,6 +47,7 @@ interface Props {
   onGroup: () => void;
   onUngroup: () => void;
   onBoolean: (op: BooleanOp) => void;
+  onMaskImage: () => void;
   onVectorizeText: (txt: TextShape) => void;
   onAssignLayer: (layerId: number) => void;
   onDelete: () => void;
@@ -74,6 +75,7 @@ export const CanvasContextMenu: React.FC<Props> = ({
   onGroup,
   onUngroup,
   onBoolean,
+  onMaskImage,
   onVectorizeText,
   onAssignLayer,
   onDelete,
@@ -108,6 +110,10 @@ export const CanvasContextMenu: React.FC<Props> = ({
       ? (selectedShapes[0] as TextShape)
       : null;
   const hasGroup = selectedShapes.some((s) => Boolean(s.groupId));
+  const canMaskImage =
+    selectedShapes.length === 2 &&
+    selectedShapes.some((s) => s.kind === 'image') &&
+    selectedShapes.some((s) => s.kind !== 'image');
 
   // Keep menu inside viewport
   const left = Math.min(menu.screenX, window.innerWidth - 265);
@@ -191,6 +197,11 @@ export const CanvasContextMenu: React.FC<Props> = ({
             <span className="row"><AlignCenterHorizontal size={13} /> Centrér på arbejdsflade</span>
           </button>
 
+          {canMaskImage && (
+            <button className="ctx-item" onClick={() => run(onMaskImage)}>
+              <span className="row"><Sparkles size={13} color="var(--accent)" /> Klip billede efter form (Image Mask)</span>
+            </button>
+          )}
           {selectedShapes.length >= 2 && (
             <>
               <button className="ctx-item" onClick={() => run(onGroup)}>

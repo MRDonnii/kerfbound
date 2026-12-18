@@ -325,3 +325,91 @@ export function traceImageToContours(
 
   return contours;
 }
+
+// Image Masking: clips an ImageShape to the exact closed contour of a vector mask shape
+export async function maskImageWithPolylines(
+  image: ImageShape,
+  maskPolys: { points: Point[]; closed: boolean }[]
+): Promise<string> {
+  const img = await loadImageAsync(image.dataUrl);
+  const w = Math.min(1200, Math.max(200, img.naturalWidth));
+  const h = Math.min(1200, Math.max(200, img.naturalHeight));
+  const off = document.createElement('canvas');
+  off.width = w;
+  off.height = h;
+  const ctx = off.getContext('2d')!;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.save();
+  ctx.beginPath();
+  for (const poly of maskPolys) {
+    if (poly.points.length < 3) continue;
+    poly.points.forEach((p, idx) => {
+      const px = ((p.x - image.x) / Math.max(0.01, image.width)) * w;
+      const py = ((p.y - image.y) / Math.max(0.01, image.height)) * h;
+      if (idx === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.closePath();
+  }
+  ctx.clip();
+  ctx.drawImage(img, 0, 0, w, h);
+  ctx.restore();
+
+  return off.toDataURL('image/png');
+}
+
+// 4-point Perspective Rectification (Homography) for laser bed camera overlay
+export function warpCameraImageWithQuad(
+  img: HTMLImageElement,
+  quad: [Point, Point, Point, Point],
+  outW = 480,
+  outH = 272
+): HTMLCanvasElement {
+  const srcCanvas = document.createElement('canvas');
+  srcCanvas.width = img.naturalWidth;
+  srcCanvas.height = img.naturalHeight;
+  const sCtx = srcCanvas.getContext('2d')!;
+  sCtx.drawImage(img, 0, 0);
+  const srcData = sCtx.getImageData(0, 0, srcCanvas.width, srcCanvas.height);
+
+  const dstCanvas = document.createElement('canvas');
+  dstCanvas.width = outW;
+  dstCanvas.height = outH;
+  const dCtx = dstCanvas.getContext('2d')!;
+  const dstData = dCtx.createImageData(outW, outH);
+
+  // Bilinear quad mapping from normalized (u,v) in [0,1]^2 to quad [TL, TR, BR, BL]
+  const [tl, tr, br, bl] = quad.map((p) => ({
+    x: p.x * srcCanvas.width,
+    y: p.y * srcCanvas.height,
+  }));
+
+  const sw = srcCanvas.width;
+  const sh = srcCanvas.height;
+  const sd = srcData.data;
+  const dd = dstData.data;
+
+  for (let y = 0; y < outH; y++) {
+    const v = y / (outH - 1);
+    const iv = 1 - v;
+    for (let x = 0; x < outW; x++) {
+      const u = x / (outW - 1);
+      const iu = 1 - u;
+      const sx = Math.round(iu * iv * tl.x + u * iv * tr.x + u * v * br.x + iu * v * bl.x);
+      const sy = Math.round(iu * iv * tl.y + u * iv * tr.y + u * v * br.y + iu * v * bl.y);
+      if (sx >= 0 && sx < sw && sy >= 0 && sy < sh) {
+        const si = (sy * sw + sx) * 4;
+        const di = (y * outW + x) * 4;
+        dd[di] = sd[si];
+        dd[di + 1] = sd[si + 1];
+        dd[di + 2] = sd[si + 2];
+        dd[di + 3] = 255;
+      }
+    }
+  }
+  dCtx.putImageData(dstData, 0, 0);
+  return dstCanvas;
+}

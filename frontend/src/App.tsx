@@ -24,9 +24,10 @@ import {
   moveShape,
   parseSvgToShapes,
   scaleShapeFromBounds,
+  shapeToPolylines,
   uid,
 } from './geometry';
-import { loadImageAsync } from './imaging';
+import { loadImageAsync, maskImageWithPolylines } from './imaging';
 import { parseDxfToShapes } from './dxf';
 import { BooleanOp, performBoolean } from './boolean';
 import {
@@ -68,6 +69,7 @@ import { ImageTraceModal } from './components/ImageTraceModal';
 import { HelpModal } from './components/HelpModal';
 import { SettingsModal } from './components/SettingsModal';
 import { CanvasContextMenu, ContextMenuState } from './components/CanvasContextMenu';
+import { OutlinerPanel } from './components/OutlinerPanel';
 
 type RightTab = 'layers' | 'laser' | 'library' | 'camera' | 'console';
 
@@ -154,6 +156,7 @@ export const App: React.FC = () => {
   const [generatorsOpen, setGeneratorsOpen] = useState(false);
   const [traceTarget, setTraceTarget] = useState<ImageShape | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [draggingFile, setDraggingFile] = useState(false);
   const [helpState, setHelpState] = useState<{ open: boolean; topicId: string | null }>({
     open: false,
     topicId: null,
@@ -799,6 +802,44 @@ export const App: React.FC = () => {
     [vinylPreviewOpen, shapes, vinylConfig]
   );
 
+  const handleExportSvg = () => {
+    const svg = exportShapesToSvg(shapes, false, false, false);
+    const blob = new Blob([svg], { type: 'image/svg+xml' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${projectName.replace(/\s+/g, '-')}.svg`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    notify('Eksporterede ren .svg fil');
+  };
+
+  const handleMaskImage = async () => {
+    const img = selectedShapes.find((s) => s.kind === 'image') as ImageShape | undefined;
+    const mask = selectedShapes.find((s) => s.kind !== 'image');
+    if (!img || !mask) return;
+    try {
+      const clippedUrl = await maskImageWithPolylines(img, shapeToPolylines(mask));
+      const updatedImg: ImageShape = { ...img, dataUrl: clippedUrl, name: `${img.name} (Klippet)` };
+      commitShapes(shapes.map((s) => (s.id === img.id ? updatedImg : s)));
+      setSelectedIds([img.id]);
+      notify('Klippede billede efter formen (Image Mask)!');
+    } catch (err) {
+      notify(`Image Mask fejlede: ${(err as Error).message}`);
+    }
+  };
+
+  const handleDropFiles = async (files: FileList) => {
+    for (const file of Array.from(files)) {
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith('.kerfbound') || lower.endsWith('.json')) {
+        await handleOpenProject(file);
+      } else if (lower.endsWith('.svg') || lower.endsWith('.dxf')) {
+        await handleImportSvg(file);
+      } else if (/\.(png|jpe?g|webp|bmp)$/i.test(lower)) {
+        await handleImportImage(file);
+      }
+    }
+  };
   const handleExportGcode = () => {
     const blob = new Blob([gcodeResult.gcode], { type: 'text/plain' });
     const a = document.createElement('a');
@@ -836,9 +877,20 @@ export const App: React.FC = () => {
   const handleRunLaserJob = () =>
     withBusy(async () => {
       setPreviewOpen(false);
+      const t0 = Date.now();
       notify('Sender G-code job til laseren…');
       const res = await api.runLaserGcode(gcodeResult.gcode);
       setLaser(res.laser);
+      api
+        .addJobHistory({
+          id: uid(),
+          machine: 'laser',
+          name: projectName,
+          timestamp: Date.now(),
+          durationSec: (Date.now() - t0) / 1000,
+          status: res.stopped ? 'stopped' : 'done',
+        })
+        .catch(() => {});
       notify(res.stopped ? 'Laserjob stoppet' : 'Laserjob færdigt!');
     });
 
@@ -869,6 +921,16 @@ export const App: React.FC = () => {
         },
       });
       await refreshHardware();
+      api
+        .addJobHistory({
+          id: uid(),
+          machine: 'vinyl',
+          name: projectName,
+          timestamp: Date.now(),
+          durationSec: 0,
+          status: 'queued',
+        })
+        .catch(() => {});
       notify('Lagt i Megacut skærekø!');
     });
 
@@ -916,7 +978,22 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="studio-root" data-mode={mode}>
+    <div
+      className="studio-root"
+      data-mode={mode}
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!draggingFile) setDraggingFile(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDraggingFile(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDraggingFile(false);
+        if (e.dataTransfer.files?.length) handleDropFiles(e.dataTransfer.files);
+      }}
+    >
       <TopBar
         mode={mode}
         onModeChange={setMode}
@@ -931,6 +1008,7 @@ export const App: React.FC = () => {
         onImportSvg={handleImportSvg}
         onImportImage={handleImportImage}
         onOpenGenerators={() => setGeneratorsOpen(true)}
+        onExportSvg={handleExportSvg}
         onExportGcode={handleExportGcode}
         onOpenPreview={() => {
           if (mode === 'laser') setPreviewOpen(true);
@@ -1077,23 +1155,39 @@ export const App: React.FC = () => {
                 )}
 
                 {rightTab === 'layers' && (
-                  <CutsLayersPanel
-                    layers={layers}
-                    visibleLayerIds={visibleLayerIds}
-                    usedLayerIds={usedLayerIds}
-                    activeLayerId={activeLayerId}
-                    selectedCount={selectedIds.length}
-                    materials={materials}
-                    onSelectLayer={setActiveLayerId}
-                    onAddLayer={handleAddLayer}
-                    onMoveLayer={handleMoveLayer}
-                    onRemoveLayer={handleRemoveLayer}
-                    onAssignSelectedToLayer={handleSelectLayerPalette}
-                    onUpdateLayer={(id, patch) =>
-                      setLayers((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }))
-                    }
-                    onOpenHelp={openHelp}
-                  />
+                  <>
+                    <CutsLayersPanel
+                      layers={layers}
+                      visibleLayerIds={visibleLayerIds}
+                      usedLayerIds={usedLayerIds}
+                      activeLayerId={activeLayerId}
+                      selectedCount={selectedIds.length}
+                      materials={materials}
+                      onSelectLayer={setActiveLayerId}
+                      onAddLayer={handleAddLayer}
+                      onMoveLayer={handleMoveLayer}
+                      onRemoveLayer={handleRemoveLayer}
+                      onAssignSelectedToLayer={handleSelectLayerPalette}
+                      onUpdateLayer={(id, patch) =>
+                        setLayers((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }))
+                      }
+                      onOpenHelp={openHelp}
+                    />
+                    <OutlinerPanel
+                      mode={mode}
+                      shapes={shapes}
+                      layers={layers}
+                      selectedIds={selectedIds}
+                      onSelectIds={setSelectedIds}
+                      onUpdateShape={(id, patch) =>
+                        commitShapes(shapes.map((s) => (s.id === id ? ({ ...s, ...patch } as CadShape) : s)))
+                      }
+                      onDeleteShape={(id) => {
+                        commitShapes(shapes.filter((s) => s.id !== id));
+                        setSelectedIds((prev) => prev.filter((x) => x !== id));
+                      }}
+                    />
+                  </>
                 )}
                 {rightTab === 'laser' && (
                   <LaserControlPanel
@@ -1304,6 +1398,20 @@ export const App: React.FC = () => {
                   }
                   onOpenHelp={openHelp}
                 />
+                <OutlinerPanel
+                  mode={mode}
+                  shapes={shapes}
+                  layers={layers}
+                  selectedIds={selectedIds}
+                  onSelectIds={setSelectedIds}
+                  onUpdateShape={(id, patch) =>
+                    commitShapes(shapes.map((s) => (s.id === id ? ({ ...s, ...patch } as CadShape) : s)))
+                  }
+                  onDeleteShape={(id) => {
+                    commitShapes(shapes.filter((s) => s.id !== id));
+                    setSelectedIds((prev) => prev.filter((x) => x !== id));
+                  }}
+                />
               </div>
             </>
           )}
@@ -1430,6 +1538,7 @@ export const App: React.FC = () => {
           onGroup={handleGroup}
           onUngroup={handleUngroup}
           onBoolean={handleBoolean}
+          onMaskImage={handleMaskImage}
           onVectorizeText={handleVectorizeText}
           onAssignLayer={handleSelectLayerPalette}
           onDelete={() => {
@@ -1472,6 +1581,28 @@ export const App: React.FC = () => {
           <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11 }}>
             {Math.round((laser.frame_live.completed / laser.frame_live.total) * 100)}%
           </span>
+        </div>
+      )}
+
+      {draggingFile && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 12,
+            border: '2px dashed var(--accent)',
+            borderRadius: 12,
+            background: 'rgba(13, 16, 22, 0.82)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontSize: 18,
+            fontWeight: 700,
+            color: 'var(--accent)',
+            zIndex: 400,
+            pointerEvents: 'none',
+          }}
+        >
+          Slip fil her for at importere (.svg, .dxf, .png, .jpg, .kerfbound)
         </div>
       )}
 

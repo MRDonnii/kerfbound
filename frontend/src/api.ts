@@ -1,4 +1,4 @@
-import { LaserView, MaterialPreset, NetworkInfo, ParkedVinylJob, SystemStatus, ToolsStatus } from './types';
+import { JobHistoryEntry, LaserView, MaterialPreset, NetworkInfo, NotifyConfig, ParkedVinylJob, SystemStatus, ToolsStatus } from './types';
 
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -135,4 +135,17 @@ export const api = {
     apiJson<ParkedVinylJob[]>(`/api/vinyl/archive/${encodeURIComponent(id)}`, {
       method: 'POST',
     }),
+  getJobHistory: () => apiJson<JobHistoryEntry[]>('/api/history'),
+  addJobHistory: (entry: JobHistoryEntry) =>
+    apiJson<JobHistoryEntry[]>('/api/history', {
+      method: 'POST',
+      body: JSON.stringify(entry),
+    }),
+  getNotifyConfig: () => apiJson<NotifyConfig>('/api/notify'),
+  saveNotifyConfig: (cfg: NotifyConfig) =>
+    apiJson<void>('/api/notify', {
+      method: 'POST',
+      body: JSON.stringify(cfg),
+    }),
+  testNotify: () => apiJson<void>('/api/notify/test', { method: 'POST' }),
 };

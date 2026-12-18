@@ -1,3 +1,4 @@
+import QRCode from 'qrcode';
 import { CadShape, LaserJobOptions, PathShape, Point } from './types';
 import { getSelectionBounds, moveShape, uid } from './geometry';
 
@@ -469,6 +470,49 @@ export function generateBarcode(
       x += w;
     }
     x += narrowWidth; // inter-character gap
+  }
+  return shapes;
+}
+
+// Vector QR Code generator (merges horizontal runs for super fast laser/vinyl cutting!)
+export function generateQrCodeShapes(
+  content: string,
+  originX: number,
+  originY: number,
+  sizeMm: number,
+  layerId: number
+): CadShape[] {
+  const qr = QRCode.create(content, { errorCorrectionLevel: 'M' });
+  const count = qr.modules.size;
+  const data = qr.modules.data;
+  const cell = sizeMm / count;
+  const gid = uid();
+  const shapes: CadShape[] = [];
+
+  for (let r = 0; r < count; r++) {
+    let c = 0;
+    while (c < count) {
+      if (!data[r * count + c]) {
+        c++;
+        continue;
+      }
+      let end = c + 1;
+      while (end < count && data[r * count + end]) end++;
+      shapes.push({
+        id: uid(),
+        name: 'QR-kode',
+        kind: 'rect',
+        layerId,
+        groupId: gid,
+        rotation: 0,
+        x: originX + c * cell,
+        y: originY + r * cell,
+        width: (end - c) * cell,
+        height: cell,
+        cornerRadius: 0,
+      });
+      c = end;
+    }
   }
   return shapes;
 }

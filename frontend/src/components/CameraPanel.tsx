@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Camera, Eye, RefreshCw, RotateCcw } from 'lucide-react';
-import { CameraCalibration } from '../types';
+import { Camera, Crosshair, Eye, RefreshCw, RotateCcw } from 'lucide-react';
+import { CameraCalibration, Point } from '../types';
 import { InfoButton } from './HelpModal';
 
 interface Props {
@@ -21,6 +21,27 @@ export const CameraPanel: React.FC<Props> = ({
   onOpenHelp,
 }) => {
   const [nonce, setNonce] = useState(Date.now());
+  const [pickingQuad, setPickingQuad] = useState(false);
+  const [pickedPts, setPickedPts] = useState<Point[]>([]);
+
+  const handleImageClick = (e: React.MouseEvent<HTMLImageElement>) => {
+    if (!pickingQuad) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const pt: Point = {
+      x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+      y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+    };
+    const next = [...pickedPts, pt];
+    if (next.length >= 4) {
+      onUpdateCalibration({ quad: next.slice(0, 4) as [Point, Point, Point, Point] });
+      setPickingQuad(false);
+      setPickedPts([]);
+    } else {
+      setPickedPts(next);
+    }
+  };
+
+  const cornerLabels = ['Øverst venstre (NV)', 'Øverst højre (NØ)', 'Nederst højre (SØ)', 'Nederst venstre (SV)'];
 
   return (
     <>
@@ -35,25 +56,72 @@ export const CameraPanel: React.FC<Props> = ({
           </button>
         </div>
 
-        <img
-          src={`/api/laser/camera?ts=${nonce}`}
-          alt="Laser-kamera"
-          style={{
-            width: '100%',
-            aspectRatio: '16 / 9',
-            objectFit: 'cover',
-            borderRadius: 6,
-            background: '#080a0f',
-            border: '1px solid var(--border)',
-          }}
-        />
+        <div style={{ position: 'relative' }}>
+          <img
+            src={`/api/laser/camera?ts=${nonce}`}
+            alt="Laser-kamera"
+            onClick={handleImageClick}
+            style={{
+              width: '100%',
+              aspectRatio: '16 / 9',
+              objectFit: 'cover',
+              borderRadius: 6,
+              background: '#080a0f',
+              border: `1px solid ${pickingQuad ? 'var(--accent)' : 'var(--border)'}`,
+              cursor: pickingQuad ? 'crosshair' : 'default',
+            }}
+          />
+          {(pickingQuad ? pickedPts : calibration.quad || []).map((pt, idx) => (
+            <div
+              key={idx}
+              style={{
+                position: 'absolute',
+                left: `${pt.x * 100}%`,
+                top: `${pt.y * 100}%`,
+                transform: 'translate(-50%, -50%)',
+                width: 14,
+                height: 14,
+                borderRadius: '50%',
+                background: 'var(--accent)',
+                color: '#0b0e14',
+                fontSize: 9,
+                fontWeight: 700,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                pointerEvents: 'none',
+              }}
+            >
+              {idx + 1}
+            </div>
+          ))}
+        </div>
 
-        <button
-          className={`btn ${overlayEnabled ? 'btn-primary' : ''}`}
-          onClick={onToggleOverlay}
-        >
-          <Eye size={14} /> {overlayEnabled ? 'Overlay aktivt på arbejdsfladen' : 'Vis som overlay på arbejdsfladen'}
-        </button>
+        {pickingQuad && (
+          <div style={{ fontSize: 11, color: 'var(--accent)' }}>
+            Klik på hjørne {pickedPts.length + 1}/4: <strong>{cornerLabels[pickedPts.length]}</strong>
+          </div>
+        )}
+
+        <div className="row">
+          <button
+            className={`btn ${overlayEnabled ? 'btn-primary' : ''}`}
+            style={{ flex: 1 }}
+            onClick={onToggleOverlay}
+          >
+            <Eye size={14} /> {overlayEnabled ? 'Overlay aktivt' : 'Vis på arbejdsfladen'}
+          </button>
+          <button
+            className={`btn ${pickingQuad ? 'btn-active' : ''}`}
+            onClick={() => {
+              setPickedPts([]);
+              setPickingQuad((v) => !v);
+            }}
+            title="Klik 4 hjørner på laserbordet for 100% perspektiv-opretning"
+          >
+            <Crosshair size={13} /> 4-pkt
+          </button>
+        </div>
       </div>
 
       <div className="card">

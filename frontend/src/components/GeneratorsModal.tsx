@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Barcode, Box, Flame, Grid3X3, Play, Sparkles, Type, X } from 'lucide-react';
+import { Barcode, Box, Flame, Grid3X3, Play, QrCode, Sparkles, Type, X } from 'lucide-react';
 import {
   BoxMakerParams,
   MaterialTestParams,
@@ -11,11 +11,12 @@ import {
   generateGridArray,
   generateMaterialTestGcode,
   generateMaterialTestShapes,
+  generateQrCodeShapes,
 } from '../generators';
 import { CadShape, LaserJobOptions } from '../types';
 import { InfoButton } from './HelpModal';
 
-type GenTab = 'mattest' | 'box' | 'array' | 'curved' | 'barcode' | 'shapes';
+type GenTab = 'mattest' | 'box' | 'array' | 'curved' | 'qr' | 'barcode' | 'shapes';
 
 interface Props {
   initialTab?: GenTab;
@@ -72,6 +73,7 @@ export const GeneratorsModal: React.FC<Props> = ({
   const [arr, setArr] = useState({ rows: 3, cols: 4, gapX: 5, gapY: 5 });
   const [circ, setCirc] = useState({ count: 8, radius: 50, rotate: true });
   const [curved, setCurved] = useState({ text: 'KERFBOUND STUDIO', radius: 55, fontSize: 12, spread: 140 });
+  const [qr, setQr] = useState({ mode: 'text' as 'text' | 'wifi', content: 'https://kerfbound.local', ssid: '', pass: '', size: 45 });
   const [barcode, setBarcode] = useState({ text: 'KERF-2026', height: 22, narrow: 0.6 });
 
   return (
@@ -103,6 +105,9 @@ export const GeneratorsModal: React.FC<Props> = ({
           </button>
           <button className={`dock-tab ${tab === 'curved' ? 'active' : ''}`} onClick={() => setTab('curved')}>
             <Type size={13} /> Buetekst
+          </button>
+          <button className={`dock-tab ${tab === 'qr' ? 'active' : ''}`} onClick={() => setTab('qr')}>
+            <QrCode size={13} /> QR-kode
           </button>
           <button className={`dock-tab ${tab === 'barcode' ? 'active' : ''}`} onClick={() => setTab('barcode')}>
             <Barcode size={13} /> Stregkode
@@ -335,6 +340,70 @@ export const GeneratorsModal: React.FC<Props> = ({
                   }}
                 >
                   <Type size={14} /> Indsæt buetekst
+                </button>
+              </div>
+            </>
+          )}
+
+          {tab === 'qr' && (
+            <>
+              <div className="mode-switch" style={{ width: '100%' }}>
+                <button
+                  type="button"
+                  style={{ flex: 1, justifyContent: 'center' }}
+                  className={`mode-btn ${qr.mode === 'text' ? 'active-laser' : ''}`}
+                  onClick={() => setQr({ ...qr, mode: 'text' })}
+                >
+                  URL / Tekst
+                </button>
+                <button
+                  type="button"
+                  style={{ flex: 1, justifyContent: 'center' }}
+                  className={`mode-btn ${qr.mode === 'wifi' ? 'active-vinyl' : ''}`}
+                  onClick={() => setQr({ ...qr, mode: 'wifi' })}
+                >
+                  Gæste-Wi-Fi
+                </button>
+              </div>
+
+              {qr.mode === 'text' ? (
+                <div className="field">
+                  <label>URL eller tekst</label>
+                  <input type="text" value={qr.content} onChange={(e) => setQr({ ...qr, content: e.target.value })} />
+                </div>
+              ) : (
+                <div className="form-grid">
+                  <div className="field">
+                    <label>Wi-Fi navn (SSID)</label>
+                    <input type="text" value={qr.ssid} onChange={(e) => setQr({ ...qr, ssid: e.target.value })} placeholder="MitWifi" />
+                  </div>
+                  <div className="field">
+                    <label>Adgangskode</label>
+                    <input type="text" value={qr.pass} onChange={(e) => setQr({ ...qr, pass: e.target.value })} placeholder="Kodeord" />
+                  </div>
+                </div>
+              )}
+
+              <div className="field">
+                <label>QR-størrelse (mm)</label>
+                <input type="number" min={15} max={250} value={qr.size} onChange={(e) => setQr({ ...qr, size: Math.max(15, Number(e.target.value) || 40) })} />
+              </div>
+
+              <div className="row" style={{ justifyContent: 'flex-end' }}>
+                <button
+                  className="btn btn-primary"
+                  onClick={() => {
+                    const payload =
+                      qr.mode === 'wifi'
+                        ? `WIFI:T:WPA;S:${qr.ssid};P:${qr.pass};;`
+                        : qr.content.trim();
+                    if (!payload) return;
+                    const created = generateQrCodeShapes(payload, 40, 40, qr.size, activeLayerId);
+                    onAddShapes(created, `QR-kode (${qr.size}×${qr.size} mm)`);
+                    onClose();
+                  }}
+                >
+                  <QrCode size={14} /> Indsæt vektor QR-kode
                 </button>
               </div>
             </>
