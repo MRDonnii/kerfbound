@@ -14,6 +14,7 @@ import {
   createMultiOutline,
   createOffsetShape,
   distributeShapes,
+  exportShapesToDxf,
   exportShapesToSvg,
   generateFrameGcode,
   generateLaserGcode,
@@ -849,6 +850,18 @@ export const App: React.FC = () => {
     notify('Eksporterede ren .svg fil med ægte vektor-tekst');
   };
 
+  const handleExportDxf = async () => {
+    const resolved = await resolveVectorizedShapes(shapes, fontFamilies);
+    const dxf = exportShapesToDxf(resolved);
+    const blob = new Blob([dxf], { type: 'application/dxf' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${projectName.replace(/\s+/g, '-')}.dxf`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    notify('Eksporterede CAD .dxf fil med ægte vektor-tekst');
+  };
+
   const handleMaskImage = async () => {
     const img = selectedShapes.find((s) => s.kind === 'image') as ImageShape | undefined;
     const mask = selectedShapes.find((s) => s.kind !== 'image');
@@ -1121,6 +1134,7 @@ export const App: React.FC = () => {
         onImportImage={handleImportImage}
         onOpenGenerators={() => setGeneratorsOpen(true)}
         onExportSvg={handleExportSvg}
+        onExportDxf={handleExportDxf}
         onExportGcode={handleExportGcode}
         onOpenPreview={handleOpenPreview}
         cameraOverlay={cameraOverlay}
@@ -1558,6 +1572,8 @@ export const App: React.FC = () => {
           result={resolvedGcode || gcodeResult}
           bedWidth={laserOptions.bedWidth}
           bedHeight={laserOptions.bedHeight}
+          laserConnected={Boolean(laser?.connected)}
+          laserHomed={Boolean(laser?.homed)}
           onClose={() => setPreviewOpen(false)}
           onDownload={handleExportGcode}
           onRunOnLaser={handleRunLaserJob}

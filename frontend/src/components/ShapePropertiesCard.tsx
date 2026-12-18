@@ -189,6 +189,7 @@ export const ShapePropertiesCard: React.FC<Props> = ({
               <option value="stucki">Stucki (Skarp foto)</option>
               <option value="atkinson">Atkinson (Høj kontrast)</option>
               <option value="floyd">Floyd-Steinberg</option>
+              <option value="halftone">Halftone (Bayer raster)</option>
               <option value="threshold">Threshold (Sort/Hvid)</option>
               <option value="grayscale">Grayscale (M4 variabel)</option>
             </select>

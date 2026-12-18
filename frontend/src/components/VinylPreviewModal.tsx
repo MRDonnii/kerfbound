@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Pause, Play, RotateCcw, Scissors, X } from 'lucide-react';
-import { VinylPreviewResult } from '../geometry';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Code, Copy, Download, Pause, Play, RotateCcw, Scissors, X } from 'lucide-react';
+import { VinylPreviewResult, generateVinylHpgl } from '../geometry';
 
 interface Props {
   result: VinylPreviewResult;
@@ -20,6 +20,12 @@ export const VinylPreviewModal: React.FC<Props> = ({
   const [step, setStep] = useState(0);
   const [playing, setPlaying] = useState(true);
   const [speed, setSpeed] = useState(2);
+  const [showHpgl, setShowHpgl] = useState(false);
+
+  const hpglText = useMemo(
+    () => (showHpgl ? generateVinylHpgl(result) : ''),
+    [showHpgl, result]
+  );
 
   useEffect(() => {
     if (!playing) return;
@@ -214,7 +220,26 @@ export const VinylPreviewModal: React.FC<Props> = ({
             />
           </div>
 
-          <div className="row-between">
+          {showHpgl && (
+            <textarea
+              readOnly
+              rows={8}
+              value={hpglText}
+              style={{
+                width: '100%',
+                background: '#080a0f',
+                border: '1px solid var(--border)',
+                borderRadius: 6,
+                padding: 8,
+                color: '#67e8f9',
+                fontFamily: 'var(--font-mono)',
+                fontSize: 11,
+                userSelect: 'text',
+              }}
+            />
+          )}
+
+          <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
             <div className="row" style={{ gap: 12, fontSize: 11, color: 'var(--text-muted)' }}>
               <span><span style={{ color: '#38bdf8' }}>■</span> Kontur</span>
               <span><span style={{ color: '#22c55e' }}>■</span> Afpilningsramme</span>
@@ -222,6 +247,34 @@ export const VinylPreviewModal: React.FC<Props> = ({
               <span><span style={{ color: '#ef4444' }}>┄</span> Knivløft</span>
             </div>
             <div className="row">
+              <button className="btn" onClick={() => setShowHpgl((v) => !v)}>
+                <Code size={13} /> {showHpgl ? 'Skjul HPGL' : 'Inspicér HPGL'}
+              </button>
+              {showHpgl && (
+                <>
+                  <button
+                    className="btn btn-ghost btn-icon"
+                    title="Kopiér HPGL"
+                    onClick={() => navigator.clipboard?.writeText(hpglText)}
+                  >
+                    <Copy size={13} />
+                  </button>
+                  <button
+                    className="btn btn-ghost btn-icon"
+                    title="Download .hpgl fil"
+                    onClick={() => {
+                      const blob = new Blob([hpglText], { type: 'text/plain' });
+                      const a = document.createElement('a');
+                      a.href = URL.createObjectURL(blob);
+                      a.download = 'megacut-job.hpgl';
+                      a.click();
+                      URL.revokeObjectURL(a.href);
+                    }}
+                  >
+                    <Download size={13} />
+                  </button>
+                </>
+              )}
               <button className="btn" onClick={onClose}>Luk</button>
               <button
                 className="btn btn-primary"

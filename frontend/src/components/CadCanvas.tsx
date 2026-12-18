@@ -110,6 +110,7 @@ export const CadCanvas: React.FC<Props> = ({
   const [penPoints, setPenPoints] = useState<Point[]>([]);
   const [smartGuides, setSmartGuides] = useState<{ x?: number; y?: number }>({});
   const [selectedNode, setSelectedNode] = useState<{ shapeId: string; index: number } | null>(null);
+  const [rulerGuides, setRulerGuides] = useState<{ x: number[]; y: number[] }>({ x: [], y: [] });
 
   // Node editor hotkeys (I = insert midpoint after selected node, D = delete selected node, Enter = finish pen)
   useEffect(() => {
@@ -314,6 +315,28 @@ export const CadCanvas: React.FC<Props> = ({
     }
 
     if (e.button !== 0) return;
+
+    // Click inside rulers to add a persistent horizontal/vertical guide (double-click clears)
+    if (sy < RULER && sx >= RULER) {
+      if (e.detail >= 2) {
+        setRulerGuides((g) => ({ ...g, x: [] }));
+      } else {
+        setRulerGuides((g) => ({ ...g, x: [...g.x, Math.round(rawMm.x)] }));
+      }
+      return;
+    }
+    if (sx < RULER && sy >= RULER) {
+      if (e.detail >= 2) {
+        setRulerGuides((g) => ({ ...g, y: [] }));
+      } else {
+        setRulerGuides((g) => ({ ...g, y: [...g.y, Math.round(rawMm.y)] }));
+      }
+      return;
+    }
+    if (sx < RULER && sy < RULER && e.detail >= 2) {
+      setRulerGuides({ x: [], y: [] });
+      return;
+    }
 
     if (activeTool === 'move-laser' && mode === 'laser') {
       onMoveLaserTo(rawMm);
@@ -891,6 +914,28 @@ export const CadCanvas: React.FC<Props> = ({
       ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
     }
 
+    // Persistent user ruler guides (cyan dashed lines)
+    if (rulerGuides.x.length > 0 || rulerGuides.y.length > 0) {
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.55)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([5, 4]);
+      for (const gxMm of rulerGuides.x) {
+        const gx = bx + gxMm * view.scale;
+        ctx.beginPath();
+        ctx.moveTo(gx, by);
+        ctx.lineTo(gx, by + bh);
+        ctx.stroke();
+      }
+      for (const gyMm of rulerGuides.y) {
+        const gy = by + gyMm * view.scale;
+        ctx.beginPath();
+        ctx.moveTo(bx, gy);
+        ctx.lineTo(bx + bw, gy);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    }
+
     // Smart Guides (magenta alignment lines)
     if (smartGuides.x !== undefined) {
       const gx = bx + smartGuides.x * view.scale;
@@ -1018,6 +1063,7 @@ export const CadCanvas: React.FC<Props> = ({
     cameraCalibration,
     imgRedrawNonce,
     smartGuides,
+    rulerGuides,
     penPoints,
     cursorMm,
     selectedNode,

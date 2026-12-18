@@ -1,11 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Code, Copy, Download, Pause, Play, RotateCcw, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, CheckCircle2, Code, Copy, Download, Pause, Play, RotateCcw, X } from 'lucide-react';
 import { GcodeResult } from '../geometry';
 
 interface Props {
   result: GcodeResult;
   bedWidth: number;
   bedHeight: number;
+  laserConnected?: boolean;
+  laserHomed?: boolean;
   onClose: () => void;
   onDownload: () => void;
   onRunOnLaser: () => void;
@@ -15,6 +17,8 @@ export const PreviewModal: React.FC<Props> = ({
   result,
   bedWidth,
   bedHeight,
+  laserConnected = false,
+  laserHomed = false,
   onClose,
   onDownload,
   onRunOnLaser,
@@ -88,6 +92,27 @@ export const PreviewModal: React.FC<Props> = ({
   const mins = Math.floor(result.estimatedSeconds / 60);
   const secs = Math.round(result.estimatedSeconds % 60);
 
+  const preflight = useMemo(() => {
+    const warnings: string[] = [];
+    let outOfBounds = false;
+    let cutCount = 0;
+    for (const s of result.segments) {
+      if (!s.cut) continue;
+      cutCount++;
+      if (
+        s.from.x < -0.5 || s.from.y < -0.5 || s.from.x > bedWidth + 0.5 || s.from.y > bedHeight + 0.5 ||
+        s.to.x < -0.5 || s.to.y < -0.5 || s.to.x > bedWidth + 0.5 || s.to.y > bedHeight + 0.5
+      ) {
+        outOfBounds = true;
+      }
+    }
+    if (cutCount === 0) warnings.push('Ingen aktive skære-/graveringsbevægelser (tjek lag-output).');
+    if (outOfBounds) warnings.push(`Stien går uden for arbejdsområdet (${bedWidth}×${bedHeight} mm)!`);
+    if (!laserConnected) warnings.push('Laseren er ikke tilsluttet USB.');
+    else if (!laserHomed) warnings.push('Laseren er ikke kørt til Home ($H) endnu.');
+    return warnings;
+  }, [result.segments, bedWidth, bedHeight, laserConnected, laserHomed]);
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
@@ -104,6 +129,43 @@ export const PreviewModal: React.FC<Props> = ({
             height={460}
             style={{ width: '100%', height: 'auto', borderRadius: 8, border: '1px solid var(--border)' }}
           />
+
+          {preflight.length > 0 ? (
+            <div
+              style={{
+                background: 'rgba(234, 179, 8, 0.1)',
+                border: '1px solid rgba(234, 179, 8, 0.45)',
+                borderRadius: 6,
+                padding: '6px 10px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 3,
+                fontSize: 11.5,
+                color: '#fde047',
+              }}
+            >
+              {preflight.map((w, i) => (
+                <div key={i} className="row" style={{ gap: 6 }}>
+                  <AlertTriangle size={13} /> <span>{w}</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div
+              className="row"
+              style={{
+                background: 'rgba(34, 197, 94, 0.1)',
+                border: '1px solid rgba(34, 197, 94, 0.4)',
+                borderRadius: 6,
+                padding: '5px 10px',
+                fontSize: 11.5,
+                color: '#86efac',
+                gap: 6,
+              }}
+            >
+              <CheckCircle2 size={13} /> Pre-flight OK: Jobbet er inden for {bedWidth}×{bedHeight} mm, laseren er klar og homed.
+            </div>
+          )}
 
           <div className="row-between">
             <div className="row" style={{ gap: 14, fontFamily: 'var(--font-mono)', fontSize: 12 }}>

@@ -1183,6 +1183,51 @@ export function exportShapesToSvg(
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w.toFixed(3)}mm" height="${h.toFixed(3)}mm" viewBox="0 0 ${w.toFixed(3)} ${h.toFixed(3)}">${pathEls.join('')}</svg>`;
 }
 
+// Export vector shapes as clean ASCII DXF (LWPOLYLINE entities in mm)
+export function exportShapesToDxf(shapes: CadShape[]): string {
+  const filtered = shapes.filter((s) => !s.hidden && s.kind !== 'image');
+  const lines: string[] = [
+    '0', 'SECTION',
+    '2', 'HEADER',
+    '9', '$INSUNITS',
+    '70', '4', // millimeters
+    '0', 'ENDSEC',
+    '0', 'SECTION',
+    '2', 'ENTITIES',
+  ];
+
+  for (const s of filtered) {
+    for (const poly of shapeToPolylines(s)) {
+      if (poly.points.length < 2) continue;
+      lines.push(
+        '0', 'LWPOLYLINE',
+        '8', `L${s.layerId}`,
+        '90', String(poly.points.length),
+        '70', poly.closed ? '1' : '0'
+      );
+      for (const p of poly.points) {
+        lines.push('10', p.x.toFixed(3), '20', (-p.y).toFixed(3));
+      }
+    }
+  }
+
+  lines.push('0', 'ENDSEC', '0', 'EOF');
+  return lines.join('\n') + '\n';
+}
+
+// Generate raw HPGL representation of a VinylPreviewResult for inspection/download
+export function generateVinylHpgl(result: VinylPreviewResult): string {
+  const unitsPerMm = 40; // standard HPGL 1016 DPI / 40 units per mm
+  const lines: string[] = ['IN;', 'PU0,0;'];
+  for (const seg of result.segments) {
+    const x = Math.round(seg.to.x * unitsPerMm);
+    const y = Math.round(seg.to.y * unitsPerMm);
+    lines.push(`${seg.cut ? 'PD' : 'PU'}${x},${y};`);
+  }
+  lines.push('PU0,0;');
+  return lines.join('\n') + '\n';
+}
+
 // SignMaster-style Test Cut (15x15 mm square with inner triangle to test blade depth & offset)
 export function generateTestCutSvg(): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="15mm" height="15mm" viewBox="0 0 15 15">

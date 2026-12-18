@@ -31,6 +31,7 @@ interface Props {
   onImportImage: (file: File) => void;
   onOpenGenerators: () => void;
   onExportSvg: () => void;
+  onExportDxf: () => void;
   onExportGcode: () => void;
   onOpenPreview: () => void;
   cameraOverlay: boolean;
@@ -58,6 +59,7 @@ export const TopBar: React.FC<Props> = ({
   onImportImage,
   onOpenGenerators,
   onExportSvg,
+  onExportDxf,
   onExportGcode,
   onOpenPreview,
   cameraOverlay,
@@ -184,6 +186,9 @@ export const TopBar: React.FC<Props> = ({
       <div className="topbar-right">
         <button className="btn btn-ghost" onClick={onExportSvg} title="Eksportér arbejdsflade som ren .svg">
           <Download size={13} /> SVG
+        </button>
+        <button className="btn btn-ghost" onClick={onExportDxf} title="Eksportér arbejdsflade som CAD .dxf">
+          <Download size={13} /> DXF
         </button>
         {mode === 'laser' && (
           <>

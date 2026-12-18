@@ -19,6 +19,7 @@ export type DitherMode =
   | 'stucki'
   | 'atkinson'
   | 'floyd'
+  | 'halftone'
   | 'threshold'
   | 'grayscale';
 

@@ -90,6 +90,24 @@ export function ditherToGrayscaleGrid(
     return out;
   }
 
+  if (opts.dither === 'halftone') {
+    // 4x4 Bayer ordered halftone matrix (crisp retro/newsprint engraving look)
+    const bayer = [
+      [0, 8, 2, 10],
+      [12, 4, 14, 6],
+      [3, 11, 1, 9],
+      [15, 7, 13, 5],
+    ];
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const idx = y * cols + x;
+        const threshold = ((bayer[y & 3][x & 3] + 0.5) / 16) * 255;
+        out[idx] = buf[idx] < threshold ? 255 : 0;
+      }
+    }
+    return out;
+  }
+
   // Error diffusion kernels (LightBurn standard algorithms)
   const kernels: Record<string, { div: number; taps: [number, number, number][] }> = {
     floyd: {

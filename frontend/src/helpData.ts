@@ -295,6 +295,8 @@ export const HELP_TOPICS: HelpTopic[] = [
       'Værktøjer: V (Vælg), N (Noder), R (Rektangel), E (Ellipse), P (Polygon), L (Linje), T (Tekst), M (Mål), F1 (Hjælp).',
       'Redigering: Ctrl+Z (Fortryd), Ctrl+Y (Gentag), Ctrl+D (Duplikér), Del (Slet), Piletaster (Flyt 1 mm), Shift+Piletaster (Flyt 10 mm).',
       'Navigation: Scrollhjul (Zoom mod markør), Space+træk eller Mellemknap (Panorér).',
+      'Hjælpelinjer (Guides): Klik på øverste eller venstre lineal (mm) for at placere en cyan hjælpelinje; dobbeltklik på linealen for at rydde dem.',
+      'Eksport: Brug SVG / DXF / G-code i topbaren (eller Inspicér HPGL i Vinyl-forhåndsvisningen).',
       'Hvis Laser viser "Alarm": Åbn GRBL-fanen og tryk $X (lås op) eller kør Home ($H).',
       'Hvis en maskine står som "Ikke tilsluttet": Tjek at maskinen er tændt og USB-kablet sidder i Raspberry Pi’en.',
     ],
