@@ -179,4 +179,23 @@ export const api = {
       body: JSON.stringify(cfg),
     }),
   testNotify: () => apiJson<void>('/api/notify/test', { method: 'POST' }),
+  getAiConfig: () => apiJson<import('./types').AiConfig>('/api/ai/config'),
+  saveAiConfig: (upd: import('./types').AiConfigUpdate) =>
+    apiJson<import('./types').AiConfig>('/api/ai/config', {
+      method: 'POST',
+      body: JSON.stringify(upd),
+    }),
+  getAiModels: () => apiJson<import('./types').AiModelsResponse>('/api/ai/models'),
+  aiChat: (req: {
+    prompt: string;
+    system?: string;
+    context?: string;
+    image_base64?: string;
+    image_mime?: string;
+    provider_override?: string;
+  }) =>
+    apiJson<import('./types').AiChatResponse>('/api/ai/chat', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    }),
 };

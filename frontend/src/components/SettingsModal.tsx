@@ -12,13 +12,23 @@ import {
   Scissors,
   Send,
   Settings,
+  Sparkles,
   Trash2,
   Upload,
   Usb,
   X,
 } from 'lucide-react';
 import { api } from '../api';
-import { JobHistoryEntry, LaserView, MachineMode, MachineProfile, NotifyConfig } from '../types';
+import {
+  AiConfig,
+  AiModelsResponse,
+  AiProvider,
+  JobHistoryEntry,
+  LaserView,
+  MachineMode,
+  MachineProfile,
+  NotifyConfig,
+} from '../types';
 import { MACHINE_CATALOG } from '../machines';
 import { InfoButton } from './HelpModal';
 
@@ -69,7 +79,12 @@ export const SettingsModal: React.FC<Props> = ({
   onOpenHelp,
   onClose,
 }) => {
-  const [tab, setTab] = useState<'machines' | 'grbl' | 'equipment' | 'usb' | 'history' | 'system'>('machines');
+  const [tab, setTab] = useState<'machines' | 'ai' | 'grbl' | 'equipment' | 'usb' | 'history' | 'system'>('machines');
+  const [aiCfg, setAiCfg] = useState<AiConfig | null>(null);
+  const [aiModels, setAiModels] = useState<AiModelsResponse | null>(null);
+  const [aiKeys, setAiKeys] = useState({ gemini: '', openai: '', custom: '' });
+  const [aiTestMsg, setAiTestMsg] = useState<string | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
   const [newMachine, setNewMachine] = useState({
     name: '',
     kind: 'laser' as MachineMode,
@@ -390,6 +405,16 @@ export const SettingsModal: React.FC<Props> = ({
           <button className={`dock-tab ${tab === 'machines' ? 'active' : ''}`} onClick={() => setTab('machines')}>
             <Plus size={13} /> Maskiner ({machines.length})
           </button>
+          <button
+            className={`dock-tab ${tab === 'ai' ? 'active' : ''}`}
+            onClick={() => {
+              setTab('ai');
+              api.getAiConfig().then(setAiCfg).catch(() => {});
+              api.getAiModels().then(setAiModels).catch(() => {});
+            }}
+          >
+            <Sparkles size={13} /> AI
+          </button>
           <button className={`dock-tab ${tab === 'grbl' ? 'active' : ''}`} onClick={() => setTab('grbl')}>
             <Cpu size={13} /> GRBL
           </button>
@@ -408,6 +433,303 @@ export const SettingsModal: React.FC<Props> = ({
         </div>
 
         <div className="modal-body">
+          {tab === 'ai' && (
+            <>
+              <div className="card">
+                <div className="card-title">
+                  <span>AI-udbyder (Ollama / Google Gemini / ChatGPT / Custom)</span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    style={{ fontSize: 11, padding: '3px 7px' }}
+                    onClick={() => {
+                      api.getAiModels().then(setAiModels).catch(() => {});
+                      api.getAiConfig().then(setAiCfg).catch(() => {});
+                    }}
+                  >
+                    <RefreshCw size={12} /> Opdatér modeller
+                  </button>
+                </div>
+                {aiCfg ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 12 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <input
+                        type="checkbox"
+                        checked={aiCfg.enabled}
+                        onChange={(e) => setAiCfg({ ...aiCfg, enabled: e.target.checked })}
+                      />
+                      Aktivér AI Værksteds-hjælper i sidepanelet
+                    </label>
+
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      <span>Aktiv AI-udbyder</span>
+                      <select
+                        value={aiCfg.provider}
+                        onChange={(e) => setAiCfg({ ...aiCfg, provider: e.target.value as AiProvider })}
+                      >
+                        <option value="ollama">Ollama (lokal server — ingen nøgle)</option>
+                        <option value="gemini">Google Gemini (API-nøgle)</option>
+                        <option value="openai">OpenAI / ChatGPT (API-nøgle)</option>
+                        <option value="custom">Custom OpenAI-kompatibel (Groq / OpenRouter / LM Studio)</option>
+                      </select>
+                    </label>
+
+                    <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <div style={{ fontWeight: 600 }}>
+                        Ollama {aiModels?.ollama_reachable ? '🟢 Online' : '⚪ Offline / tjek URL'}
+                      </div>
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <span>Server-URL</span>
+                        <input
+                          type="text"
+                          value={aiCfg.ollama_url}
+                          onChange={(e) => setAiCfg({ ...aiCfg, ollama_url: e.target.value })}
+                          placeholder="http://10.0.0.10:11434"
+                        />
+                      </label>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <span>Tekstmodel</span>
+                          {aiModels?.ollama_models?.length ? (
+                            <select
+                              value={aiCfg.ollama_model}
+                              onChange={(e) => setAiCfg({ ...aiCfg, ollama_model: e.target.value })}
+                            >
+                              {!aiModels.ollama_models.includes(aiCfg.ollama_model) && (
+                                <option value={aiCfg.ollama_model}>{aiCfg.ollama_model}</option>
+                              )}
+                              {aiModels.ollama_models.map((m) => (
+                                <option key={m} value={m}>{m}</option>
+                              ))}
+                            </select>
+                          ) : (
+                            <input
+                              type="text"
+                              value={aiCfg.ollama_model}
+                              onChange={(e) => setAiCfg({ ...aiCfg, ollama_model: e.target.value })}
+                            />
+                          )}
+                        </label>
+                        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <span>Vision-model (billeder)</span>
+                          {aiModels?.ollama_models?.length ? (
+                            <select
+                              value={aiCfg.ollama_vision_model}
+                              onChange={(e) => setAiCfg({ ...aiCfg, ollama_vision_model: e.target.value })}
+                            >
+                              {!aiModels.ollama_models.includes(aiCfg.ollama_vision_model) && (
+                                <option value={aiCfg.ollama_vision_model}>{aiCfg.ollama_vision_model}</option>
+                              )}
+                              {aiModels.ollama_models.map((m) => (
+                                <option key={m} value={m}>{m}</option>
+                              ))}
+                            </select>
+                          ) : (
+                            <input
+                              type="text"
+                              value={aiCfg.ollama_vision_model}
+                              onChange={(e) => setAiCfg({ ...aiCfg, ollama_vision_model: e.target.value })}
+                            />
+                          )}
+                        </label>
+                      </div>
+                    </div>
+
+                    <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <div style={{ fontWeight: 600 }}>
+                        Google Gemini {aiCfg.has_gemini_key ? '🔐 Nøgle gemt' : '⚪ Ingen nøgle'}
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <span>Gemini API-nøgle</span>
+                          <input
+                            type="password"
+                            value={aiKeys.gemini}
+                            onChange={(e) => setAiKeys({ ...aiKeys, gemini: e.target.value })}
+                            placeholder={aiCfg.has_gemini_key ? '•••••••• (gemt)' : 'AIza...'}
+                          />
+                        </label>
+                        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <span>Model</span>
+                          <select
+                            value={aiCfg.gemini_model}
+                            onChange={(e) => setAiCfg({ ...aiCfg, gemini_model: e.target.value })}
+                          >
+                            <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+                            <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+                            <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+                          </select>
+                        </label>
+                      </div>
+                      {aiCfg.has_gemini_key && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost"
+                          style={{ alignSelf: 'flex-start', fontSize: 11, padding: '3px 7px' }}
+                          onClick={async () => {
+                            const updated = await api.saveAiConfig({ clear_gemini_key: true });
+                            setAiCfg(updated);
+                            setAiTestMsg('Gemini API-nøgle slettet.');
+                          }}
+                        >
+                          Slet gemt Gemini-nøgle
+                        </button>
+                      )}
+                    </div>
+
+                    <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <div style={{ fontWeight: 600 }}>
+                        OpenAI / ChatGPT {aiCfg.has_openai_key ? '🔐 Nøgle gemt' : '⚪ Ingen nøgle'}
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <span>OpenAI API-nøgle</span>
+                          <input
+                            type="password"
+                            value={aiKeys.openai}
+                            onChange={(e) => setAiKeys({ ...aiKeys, openai: e.target.value })}
+                            placeholder={aiCfg.has_openai_key ? '•••••••• (gemt)' : 'sk-...'}
+                          />
+                        </label>
+                        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <span>Model</span>
+                          <select
+                            value={aiCfg.openai_model}
+                            onChange={(e) => setAiCfg({ ...aiCfg, openai_model: e.target.value })}
+                          >
+                            <option value="gpt-4o-mini">gpt-4o-mini</option>
+                            <option value="gpt-4o">gpt-4o</option>
+                            <option value="gpt-4.1-mini">gpt-4.1-mini</option>
+                          </select>
+                        </label>
+                      </div>
+                      {aiCfg.has_openai_key && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost"
+                          style={{ alignSelf: 'flex-start', fontSize: 11, padding: '3px 7px' }}
+                          onClick={async () => {
+                            const updated = await api.saveAiConfig({ clear_openai_key: true });
+                            setAiCfg(updated);
+                            setAiTestMsg('OpenAI API-nøgle slettet.');
+                          }}
+                        >
+                          Slet gemt OpenAI-nøgle
+                        </button>
+                      )}
+                    </div>
+
+                    <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <div style={{ fontWeight: 600 }}>
+                        Custom OpenAI-kompatibel {aiCfg.has_custom_key ? '🔐 Nøgle gemt' : ''}
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
+                        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <span>Base-URL</span>
+                          <input
+                            type="text"
+                            value={aiCfg.custom_url}
+                            onChange={(e) => setAiCfg({ ...aiCfg, custom_url: e.target.value })}
+                            placeholder="https://api.groq.com/openai/v1"
+                          />
+                        </label>
+                        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <span>Model</span>
+                          <input
+                            type="text"
+                            value={aiCfg.custom_model}
+                            onChange={(e) => setAiCfg({ ...aiCfg, custom_model: e.target.value })}
+                            placeholder="llama-3.3-70b-versatile"
+                          />
+                        </label>
+                        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <span>API-nøgle (valgfri)</span>
+                          <input
+                            type="password"
+                            value={aiKeys.custom}
+                            onChange={(e) => setAiKeys({ ...aiKeys, custom: e.target.value })}
+                            placeholder={aiCfg.has_custom_key ? '•••••••• (gemt)' : 'valgfri'}
+                          />
+                        </label>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: 8, marginTop: 4, alignItems: 'center' }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={aiBusy}
+                        onClick={async () => {
+                          setAiBusy(true);
+                          setAiTestMsg(null);
+                          try {
+                            const updated = await api.saveAiConfig({
+                              enabled: aiCfg.enabled,
+                              provider: aiCfg.provider,
+                              ollama_url: aiCfg.ollama_url,
+                              ollama_model: aiCfg.ollama_model,
+                              ollama_vision_model: aiCfg.ollama_vision_model,
+                              gemini_model: aiCfg.gemini_model,
+                              gemini_key: aiKeys.gemini || undefined,
+                              openai_model: aiCfg.openai_model,
+                              openai_key: aiKeys.openai || undefined,
+                              custom_url: aiCfg.custom_url,
+                              custom_model: aiCfg.custom_model,
+                              custom_key: aiKeys.custom || undefined,
+                            });
+                            setAiCfg(updated);
+                            setAiKeys({ gemini: '', openai: '', custom: '' });
+                            setAiTestMsg('AI-indstillinger gemt på Pi.');
+                            api.getAiModels().then(setAiModels).catch(() => {});
+                          } catch (err) {
+                            setAiTestMsg(`Fejl: ${(err as Error).message}`);
+                          } finally {
+                            setAiBusy(false);
+                          }
+                        }}
+                      >
+                        <Save size={13} /> Gem AI-opsætning
+                      </button>
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={aiBusy}
+                        onClick={async () => {
+                          setAiBusy(true);
+                          setAiTestMsg('Tester forbindelse...');
+                          const t0 = performance.now();
+                          try {
+                            const resp = await api.aiChat({
+                              prompt: 'Svar med én kort sætning på dansk: AI-forbindelsen til Kerfbound virker!',
+                            });
+                            const ms = Math.round(performance.now() - t0);
+                            setAiTestMsg(`✅ ${resp.provider} · ${resp.model} (${ms} ms): ${resp.reply}`);
+                          } catch (err) {
+                            setAiTestMsg(`❌ ${(err as Error).message}`);
+                          } finally {
+                            setAiBusy(false);
+                          }
+                        }}
+                      >
+                        <Send size={13} /> Test forbindelse
+                      </button>
+                    </div>
+                    {aiTestMsg && (
+                      <div style={{ fontSize: 11.5, padding: '7px 9px', borderRadius: 6, background: 'rgba(255,255,255,0.06)', border: '1px solid var(--border)' }}>
+                        {aiTestMsg}
+                      </div>
+                    )}
+                    <div style={{ fontSize: 11, opacity: 0.7 }}>
+                      API-nøgler gemmes kun lokalt på Pi&apos;en (<code>~/.local/share/megacut/ai.json</code>, chmod 600) og vises aldrig i browseren bagefter.
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 12, opacity: 0.7 }}>Indlæser AI-opsætning...</div>
+                )}
+              </div>
+            </>
+          )}
+
           {tab === 'machines' && (
             <>
               <div className="card">

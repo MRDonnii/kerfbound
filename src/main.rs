@@ -1,6 +1,7 @@
 mod design;
 mod laser;
 mod laser_export;
+mod ai;
 mod network;
 mod peripherals;
 mod plan;
@@ -202,6 +203,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/history", get(get_job_history).post(add_job_history))
         .route("/api/notify", get(get_notify_config).post(save_notify_config))
         .route("/api/notify/test", post(test_notify))
+        .route("/api/ai/config", get(get_ai_config).post(save_ai_config))
+        .route("/api/ai/models", get(get_ai_models))
+        .route("/api/ai/chat", post(ai_chat))
         .route("/api/laser", get(laser_cached))
         .route("/api/laser/status", get(laser_status))
         .route("/api/laser/read", post(laser_read))
@@ -1765,4 +1769,45 @@ async fn test_notify(State(app): State<App>) -> Result<StatusCode, ApiError> {
     })
     .await
     .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "Test fejlede."))?
+}
+
+async fn get_ai_config(State(app): State<App>) -> Json<ai::AiPublicConfig> {
+    let cfg = ai::load_config(&app.0.data);
+    Json(ai::to_public(&cfg))
+}
+
+async fn save_ai_config(
+    State(app): State<App>,
+    Json(upd): Json<ai::AiConfigUpdate>,
+) -> Result<Json<ai::AiPublicConfig>, ApiError> {
+    ai::save_config(&app.0.data, upd)
+        .map(Json)
+        .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+async fn get_ai_models(State(app): State<App>) -> Json<ai::AiModelsResponse> {
+    let data = app.0.data.clone();
+    tokio::task::spawn_blocking(move || ai::list_models(&data))
+        .await
+        .map(Json)
+        .unwrap_or_else(|_| {
+            Json(ai::AiModelsResponse {
+                ollama_reachable: false,
+                ollama_models: Vec::new(),
+                gemini_models: Vec::new(),
+                openai_models: Vec::new(),
+            })
+        })
+}
+
+async fn ai_chat(
+    State(app): State<App>,
+    Json(req): Json<ai::AiChatRequest>,
+) -> Result<Json<ai::AiChatResponse>, ApiError> {
+    let data = app.0.data.clone();
+    tokio::task::spawn_blocking(move || ai::chat(&data, req))
+        .await
+        .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "AI-kald fejlede."))?
+        .map(Json)
+        .map_err(|e| error(StatusCode::BAD_GATEWAY, e))
 }

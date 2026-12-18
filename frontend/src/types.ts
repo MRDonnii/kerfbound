@@ -339,3 +339,51 @@ export interface KerfboundProject {
   vinyl: VinylConfig;
   laserOptions: LaserJobOptions;
 }
+
+export type AiProvider = 'ollama' | 'gemini' | 'openai' | 'custom';
+
+export interface AiConfig {
+  enabled: boolean;
+  provider: AiProvider;
+  ollama_url: string;
+  ollama_model: string;
+  ollama_vision_model: string;
+  gemini_model: string;
+  has_gemini_key: boolean;
+  openai_model: string;
+  has_openai_key: boolean;
+  custom_url: string;
+  custom_model: string;
+  has_custom_key: boolean;
+}
+
+export interface AiConfigUpdate {
+  enabled?: boolean;
+  provider?: AiProvider;
+  ollama_url?: string;
+  ollama_model?: string;
+  ollama_vision_model?: string;
+  gemini_model?: string;
+  gemini_key?: string;
+  clear_gemini_key?: boolean;
+  openai_model?: string;
+  openai_key?: string;
+  clear_openai_key?: boolean;
+  custom_url?: string;
+  custom_model?: string;
+  custom_key?: string;
+  clear_custom_key?: boolean;
+}
+
+export interface AiModelsResponse {
+  ollama_reachable: boolean;
+  ollama_models: string[];
+  gemini_models: string[];
+  openai_models: string[];
+}
+
+export interface AiChatResponse {
+  reply: string;
+  provider: string;
+  model: string;
+}

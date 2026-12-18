@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Camera, Flame, Layers, Scissors, Terminal } from 'lucide-react';
+import { BookOpen, Camera, Flame, Layers, Scissors, Sparkles, Terminal } from 'lucide-react';
 import { api } from './api';
 import {
   DEFAULT_LASER_OPTIONS,
@@ -73,6 +73,7 @@ import { LibraryPanel } from './components/LibraryPanel';
 import { CameraPanel } from './components/CameraPanel';
 import { GeneratorsModal } from './components/GeneratorsModal';
 import { ImageTraceModal } from './components/ImageTraceModal';
+import { AiPanel } from './components/AiPanel';
 import { HelpModal } from './components/HelpModal';
 import { SettingsModal } from './components/SettingsModal';
 import { CanvasContextMenu, ContextMenuState } from './components/CanvasContextMenu';
@@ -82,7 +83,7 @@ import { PricingModal } from './components/PricingModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { TemplatesModal } from './components/TemplatesModal';
 
-type RightTab = 'layers' | 'laser' | 'library' | 'camera' | 'console';
+type RightTab = 'layers' | 'laser' | 'library' | 'camera' | 'console' | 'ai';
 
 const DEFAULT_CAM_CAL: CameraCalibration = {
   opacity: 0.45,
@@ -1395,6 +1396,13 @@ export const App: React.FC = () => {
                 >
                   <Terminal size={13} /> GRBL
                 </button>
+                <button
+                  className={`dock-tab ${rightTab === 'ai' ? 'active' : ''}`}
+                  onClick={() => setRightTab('ai')}
+                  title="AI Værksteds-hjælper (Ollama / Gemini / ChatGPT)"
+                >
+                  <Sparkles size={13} /> AI
+                </button>
               </div>
 
               <div className="dock-scroll">
@@ -1581,15 +1589,49 @@ export const App: React.FC = () => {
                     onOpenHelp={openHelp}
                   />
                 )}
+                {rightTab === 'ai' && (
+                  <AiPanel
+                    mode={mode}
+                    shapes={shapes}
+                    layers={layers}
+                    laserOptions={laserOptions}
+                    vinylConfig={vinylConfig}
+                    laser={laser}
+                    onOpenAiSettings={() => setSettingsOpen(true)}
+                  />
+                )}
               </div>
             </>
           ) : (
             <>
               <div className="dock-tabs">
-                <button className="dock-tab active">
+                <button
+                  className={`dock-tab ${rightTab !== 'ai' ? 'active' : ''}`}
+                  onClick={() => setRightTab('layers')}
+                >
                   <Scissors size={14} /> Megacut Vinyl Studio
                 </button>
+                <button
+                  className={`dock-tab ${rightTab === 'ai' ? 'active' : ''}`}
+                  onClick={() => setRightTab('ai')}
+                  title="AI Værksteds-hjælper (Ollama / Gemini / ChatGPT)"
+                >
+                  <Sparkles size={13} /> AI
+                </button>
               </div>
+              {rightTab === 'ai' ? (
+                <div className="dock-scroll">
+                  <AiPanel
+                    mode={mode}
+                    shapes={shapes}
+                    layers={layers}
+                    laserOptions={laserOptions}
+                    vinylConfig={vinylConfig}
+                    laser={laser}
+                    onOpenAiSettings={() => setSettingsOpen(true)}
+                  />
+                </div>
+              ) : (
               <div className="dock-scroll">
                 {selectedShapes.length === 1 && (
                   <ShapePropertiesCard
@@ -1694,6 +1736,7 @@ export const App: React.FC = () => {
                   }}
                 />
               </div>
+              )}
             </>
           )}
         </aside>
