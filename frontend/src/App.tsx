@@ -126,6 +126,7 @@ export const App: React.FC = () => {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const [layers, setLayers] = useState<Record<number, LayerConfig>>(() => createDefaultLayers());
+  const [pinnedLayerIds, setPinnedLayerIds] = useState<number[]>([1, 0]);
   const [vinylConfig, setVinylConfig] = useState<VinylConfig>(DEFAULT_VINYL_CONFIG);
   const [laserOptions, setLaserOptions] = useState<LaserJobOptions>(DEFAULT_LASER_OPTIONS);
   const [materials, setMaterials] = useState<MaterialPreset[]>(DEFAULT_MATERIALS);
@@ -316,6 +317,65 @@ export const App: React.FC = () => {
   );
   const selBounds = useMemo(() => getSelectionBounds(selectedShapes), [selectedShapes]);
   const usedLayerIds = useMemo(() => new Set(shapes.map((s) => s.layerId)), [shapes]);
+  const visibleLayerIds = useMemo(() => {
+    const set = new Set<number>(pinnedLayerIds);
+    usedLayerIds.forEach((id) => set.add(id));
+    return Array.from(set);
+  }, [pinnedLayerIds, usedLayerIds]);
+
+  const handleAddLayer = (preset: 'cut' | 'engrave' | 'fine' = 'cut') => {
+    const usedOrPinned = new Set(visibleLayerIds);
+    let nextId = -1;
+    for (let i = 0; i < 30; i++) {
+      if (!usedOrPinned.has(i)) {
+        nextId = i;
+        break;
+      }
+    }
+    if (nextId === -1) {
+      notify('Alle 30 lag (C00–C29) er allerede i listen.');
+      return;
+    }
+    const maxOrder = visibleLayerIds.reduce(
+      (acc, id) => Math.max(acc, layers[id]?.order ?? id),
+      -1
+    );
+    const patch: Partial<LayerConfig> =
+      preset === 'engrave'
+        ? { name: 'Gravering', mode: 'fill', speed: 3000, power: 40, lineInterval: 0.15, airAssist: false, order: maxOrder + 1 }
+        : preset === 'fine'
+        ? { name: 'Fin gravering', mode: 'fill', speed: 4000, power: 22, lineInterval: 0.10, airAssist: false, order: maxOrder + 1 }
+        : { name: 'Gennemskæring', mode: 'line', speed: 320, power: 90, passes: 1, airAssist: true, order: maxOrder + 1 };
+
+    setLayers((prev) => ({ ...prev, [nextId]: { ...prev[nextId], ...patch } }));
+    setPinnedLayerIds((prev) => [...prev, nextId]);
+    setActiveLayerId(nextId);
+    if (selectedIds.length > 0) {
+      commitShapes(shapes.map((s) => (selectedIds.includes(s.id) ? { ...s, layerId: nextId } : s)));
+      notify(`Tilføjede ${layers[nextId].code} (${patch.name}) og tildelte ${selectedIds.length} objekt(er)`);
+    } else {
+      notify(`Tilføjede nyt lag ${layers[nextId].code} (${patch.name})`);
+    }
+  };
+
+  const handleMoveLayer = (id: number, dir: -1 | 1) => {
+    const ordered = [...visibleLayerIds].sort((a, b) => {
+      const oa = layers[a]?.order ?? a;
+      const ob = layers[b]?.order ?? b;
+      return oa === ob ? a - b : oa - ob;
+    });
+    const idx = ordered.indexOf(id);
+    const target = idx + dir;
+    if (idx < 0 || target < 0 || target >= ordered.length) return;
+    [ordered[idx], ordered[target]] = [ordered[target], ordered[idx]];
+    setLayers((prev) => {
+      const next = { ...prev };
+      ordered.forEach((lid, orderIdx) => {
+        next[lid] = { ...next[lid], order: orderIdx };
+      });
+      return next;
+    });
+  };
 
   const handleSelectLayerPalette = (layerId: number) => {
     setActiveLayerId(layerId);
@@ -785,10 +845,15 @@ export const App: React.FC = () => {
                 {rightTab === 'layers' && (
                   <CutsLayersPanel
                     layers={layers}
+                    visibleLayerIds={visibleLayerIds}
                     usedLayerIds={usedLayerIds}
                     activeLayerId={activeLayerId}
+                    selectedCount={selectedIds.length}
                     materials={materials}
                     onSelectLayer={setActiveLayerId}
+                    onAddLayer={handleAddLayer}
+                    onMoveLayer={handleMoveLayer}
+                    onAssignSelectedToLayer={handleSelectLayerPalette}
                     onUpdateLayer={(id, patch) =>
                       setLayers((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }))
                     }

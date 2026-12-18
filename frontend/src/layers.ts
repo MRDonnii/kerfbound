@@ -41,8 +41,9 @@ export function createDefaultLayers(): Record<number, LayerConfig> {
     layers[i] = {
       id: i,
       code,
-      name: i === 0 ? 'Skæring' : i === 1 ? 'Gravering' : i === 2 ? 'Markering' : `Lag ${code}`,
+      name: i === 0 ? 'Gennemskæring' : i === 1 ? 'Gravering' : i === 2 ? 'Markering' : `Lag ${code}`,
       color: PALETTE_COLORS[i],
+      order: i === 1 ? 0 : i === 0 ? 1 : i,
       mode: isFill ? 'fill' : 'line',
       speed: i === 0 ? 350 : isFill ? 3000 : 1200,
       power: i === 0 ? 85 : isFill ? 35 : 30,

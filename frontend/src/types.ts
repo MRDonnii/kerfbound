@@ -137,11 +137,25 @@ export type CadShape =
   | TextShape
   | ImageShape;
 
+export interface SubLayerOp {
+  id: string;
+  mode: LayerMode;
+  speed: number;
+  power: number;
+  passes: number;
+  lineInterval: number;
+  fillAngle: number;
+  overscan: number;
+  kerf: number;
+  airAssist: boolean;
+}
+
 export interface LayerConfig {
   id: number;
   code: string; // C00..C29
   name: string;
   color: string;
+  order?: number;
   mode: LayerMode;
   speed: number; // mm/min
   power: number; // % (0..100)
@@ -159,6 +173,7 @@ export interface LayerConfig {
   tabSpacing: number; // mm
   tabSize: number; // mm
   leadIn?: number; // mm
+  subLayers?: SubLayerOp[];
 }
 
 export interface VinylConfig {

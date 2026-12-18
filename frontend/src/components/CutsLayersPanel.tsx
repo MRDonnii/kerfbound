@@ -1,31 +1,46 @@
 import React from 'react';
-import { Eye, EyeOff, Power, Wind } from 'lucide-react';
-import { LayerConfig, LayerMode, MaterialPreset } from '../types';
+import { ArrowDown, ArrowUp, Check, Eye, EyeOff, Plus, Power, Trash2, Wind } from 'lucide-react';
+import { LayerConfig, LayerMode, MaterialPreset, SubLayerOp } from '../types';
+import { uid } from '../geometry';
 import { InfoButton } from './HelpModal';
 
 interface Props {
   layers: Record<number, LayerConfig>;
+  visibleLayerIds: number[];
   usedLayerIds: Set<number>;
   activeLayerId: number;
+  selectedCount: number;
   materials: MaterialPreset[];
   onSelectLayer: (id: number) => void;
+  onAddLayer: (preset?: 'cut' | 'engrave' | 'fine') => void;
+  onMoveLayer: (id: number, dir: -1 | 1) => void;
+  onAssignSelectedToLayer: (id: number) => void;
   onUpdateLayer: (id: number, patch: Partial<LayerConfig>) => void;
   onOpenHelp: (topicId: string) => void;
 }
 
 export const CutsLayersPanel: React.FC<Props> = ({
   layers,
+  visibleLayerIds,
   usedLayerIds,
   activeLayerId,
+  selectedCount,
   materials,
   onSelectLayer,
+  onAddLayer,
+  onMoveLayer,
+  onAssignSelectedToLayer,
   onUpdateLayer,
   onOpenHelp,
 }) => {
-  const activeLayers = Array.from(usedLayerIds)
-    .sort((a, b) => a - b)
+  const orderedLayers = visibleLayerIds
     .map((id) => layers[id])
-    .filter(Boolean);
+    .filter(Boolean)
+    .sort((a, b) => {
+      const oa = a.order ?? a.id;
+      const ob = b.order ?? b.id;
+      return oa === ob ? a.id - b.id : oa - ob;
+    });
 
   const current = layers[activeLayerId];
 
@@ -43,70 +58,165 @@ export const CutsLayersPanel: React.FC<Props> = ({
     });
   };
 
+  const addSubLayer = () => {
+    if (!current) return;
+    const nextSub: SubLayerOp = {
+      id: uid(),
+      mode: current.mode === 'fill' ? 'line' : 'fill',
+      speed: current.mode === 'fill' ? 1200 : 3500,
+      power: current.mode === 'fill' ? 60 : 30,
+      passes: 1,
+      lineInterval: 0.12,
+      fillAngle: 0,
+      overscan: 3,
+      kerf: 0,
+      airAssist: current.mode === 'fill',
+    };
+    onUpdateLayer(current.id, { subLayers: [...(current.subLayers || []), nextSub] });
+  };
+
+  const updateSubLayer = (subId: string, patch: Partial<SubLayerOp>) => {
+    if (!current) return;
+    onUpdateLayer(current.id, {
+      subLayers: (current.subLayers || []).map((s) => (s.id === subId ? { ...s, ...patch } : s)),
+    });
+  };
+
+  const removeSubLayer = (subId: string) => {
+    if (!current) return;
+    onUpdateLayer(current.id, {
+      subLayers: (current.subLayers || []).filter((s) => s.id !== subId),
+    });
+  };
+
   return (
     <>
       <div className="card">
         <div className="card-title">
           <span className="row">
-            Aktive skære- &amp; graveringslag
+            Skære- &amp; graveringslag (rækkefølge)
             <InfoButton topicId="layers-cuts" onOpenHelp={onOpenHelp} />
           </span>
-          <span>{activeLayers.length} i brug</span>
         </div>
 
-        {activeLayers.length === 0 ? (
+        <div className="row" style={{ flexWrap: 'wrap', gap: 4 }}>
+          <button
+            type="button"
+            className="btn"
+            style={{ flex: 1, padding: '4px 6px', fontSize: 11 }}
+            onClick={() => onAddLayer('engrave')}
+            title="Tilføj nyt gravering-lag (Fill)"
+          >
+            <Plus size={11} /> Gravering
+          </button>
+          <button
+            type="button"
+            className="btn"
+            style={{ flex: 1, padding: '4px 6px', fontSize: 11 }}
+            onClick={() => onAddLayer('fine')}
+            title="Tilføj nyt fint graveringslag"
+          >
+            <Plus size={11} /> Fin grav.
+          </button>
+          <button
+            type="button"
+            className="btn"
+            style={{ flex: 1, padding: '4px 6px', fontSize: 11 }}
+            onClick={() => onAddLayer('cut')}
+            title="Tilføj nyt gennemskæringslag (Line)"
+          >
+            <Plus size={11} /> Skæring
+          </button>
+        </div>
+
+        {orderedLayers.length === 0 ? (
           <div style={{ color: 'var(--text-dim)', fontSize: 12, padding: '6px 0' }}>
-            Tegn eller importér objekter på arbejdsfladen for at se lag her.
+            Klik på en af knapperne ovenfor for at tilføje skære-/graveringslag.
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            {activeLayers.map((l) => (
-              <div
-                key={l.id}
-                className={`layer-row ${l.id === activeLayerId ? 'selected' : ''}`}
-                onClick={() => onSelectLayer(l.id)}
-              >
-                <span className="layer-chip" style={{ background: l.color }}>
-                  {l.code}
-                </span>
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {l.name}
-                </span>
-                <span style={{ color: 'var(--text-muted)', textTransform: 'capitalize' }}>
-                  {l.mode}
-                </span>
-                <span style={{ fontFamily: 'var(--font-mono)', textAlign: 'right' }}>
-                  {l.speed}
-                </span>
-                <span style={{ fontFamily: 'var(--font-mono)', textAlign: 'right', color: '#fdba74' }}>
-                  {l.power}%
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-icon btn-ghost"
-                  style={{ width: 22, height: 22 }}
-                  title={l.output ? 'Output slået til' : 'Output slået fra'}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onUpdateLayer(l.id, { output: !l.output });
+            {orderedLayers.map((l, idx) => {
+              const hasObjects = usedLayerIds.has(l.id);
+              const extraSteps = l.subLayers?.length || 0;
+              return (
+                <div
+                  key={l.id}
+                  className={`layer-row ${l.id === activeLayerId ? 'selected' : ''}`}
+                  style={{
+                    gridTemplateColumns: '16px 26px 1fr 48px 38px 20px 20px 22px 22px',
+                    opacity: hasObjects ? 1 : 0.72,
                   }}
+                  onClick={() => onSelectLayer(l.id)}
                 >
-                  <Power size={12} color={l.output ? '#22c55e' : '#5c6b82'} />
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-icon btn-ghost"
-                  style={{ width: 22, height: 22 }}
-                  title={l.show ? 'Skjul lag' : 'Vis lag'}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onUpdateLayer(l.id, { show: !l.show });
-                  }}
-                >
-                  {l.show ? <Eye size={12} /> : <EyeOff size={12} color="#5c6b82" />}
-                </button>
-              </div>
-            ))}
+                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-dim)' }}>
+                    {idx + 1}.
+                  </span>
+                  <span className="layer-chip" style={{ background: l.color }}>
+                    {l.code}
+                  </span>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {l.name}
+                    {extraSteps > 0 ? ` (+${extraSteps})` : ''}
+                  </span>
+                  <span style={{ color: 'var(--text-muted)', fontSize: 10, textTransform: 'capitalize' }}>
+                    {l.mode}
+                  </span>
+                  <span style={{ fontFamily: 'var(--font-mono)', textAlign: 'right', color: '#fdba74', fontSize: 10 }}>
+                    {l.power}%
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-icon btn-ghost"
+                    style={{ width: 19, height: 19 }}
+                    disabled={idx === 0}
+                    title="Flyt op (kør tidligere)"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onMoveLayer(l.id, -1);
+                    }}
+                  >
+                    <ArrowUp size={11} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-icon btn-ghost"
+                    style={{ width: 19, height: 19 }}
+                    disabled={idx === orderedLayers.length - 1}
+                    title="Flyt ned (kør senere)"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onMoveLayer(l.id, 1);
+                    }}
+                  >
+                    <ArrowDown size={11} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-icon btn-ghost"
+                    style={{ width: 20, height: 20 }}
+                    title={l.output ? 'Output slået til' : 'Output slået fra'}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onUpdateLayer(l.id, { output: !l.output });
+                    }}
+                  >
+                    <Power size={11} color={l.output ? '#22c55e' : '#5c6b82'} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-icon btn-ghost"
+                    style={{ width: 20, height: 20 }}
+                    title={l.show ? 'Skjul lag' : 'Vis lag'}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onUpdateLayer(l.id, { show: !l.show });
+                    }}
+                  >
+                    {l.show ? <Eye size={11} /> : <EyeOff size={11} color="#5c6b82" />}
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
@@ -142,6 +252,17 @@ export const CutsLayersPanel: React.FC<Props> = ({
             </select>
           </div>
 
+          {selectedCount > 0 && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ padding: '5px 8px', fontSize: 11 }}
+              onClick={() => onAssignSelectedToLayer(current.id)}
+            >
+              <Check size={12} /> Tildel {selectedCount} valgte objekt(er) til {current.code}
+            </button>
+          )}
+
           <div className="form-grid">
             <div className="field">
               <label>Lagnavn</label>
@@ -159,7 +280,7 @@ export const CutsLayersPanel: React.FC<Props> = ({
               >
                 <option value="line">Line (Skær / Kontur)</option>
                 <option value="fill">Fill (Gravering)</option>
-                <option value="offset-fill">Offset Fill</option>
+                <option value="offset-fill">Offset Fill (Koncentrisk)</option>
                 <option value="image">Image (Raster)</option>
               </select>
             </div>
@@ -279,6 +400,71 @@ export const CutsLayersPanel: React.FC<Props> = ({
               />
               Tabs / Broer
             </label>
+          </div>
+
+          {/* Sub-layers (multiple sequential operations on the same layer) */}
+          <div style={{ borderTop: '1px solid var(--border)', paddingTop: 8, marginTop: 2, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div className="row-between">
+              <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                Ekstra trin på samme lag (Sub-layers)
+              </span>
+              <button type="button" className="btn" style={{ padding: '2px 7px', fontSize: 11 }} onClick={addSubLayer}>
+                <Plus size={11} /> Tilføj trin
+              </button>
+            </div>
+
+            {(current.subLayers || []).map((sub, idx) => (
+              <div
+                key={sub.id}
+                style={{
+                  background: 'var(--bg-input)',
+                  border: '1px solid var(--border)',
+                  borderRadius: 6,
+                  padding: 7,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 5,
+                }}
+              >
+                <div className="row-between">
+                  <strong style={{ fontSize: 11 }}>Trin {idx + 2}</strong>
+                  <button
+                    type="button"
+                    className="btn btn-icon btn-ghost"
+                    style={{ width: 20, height: 20 }}
+                    onClick={() => removeSubLayer(sub.id)}
+                    title="Fjern trin"
+                  >
+                    <Trash2 size={11} />
+                  </button>
+                </div>
+                <div className="row" style={{ gap: 5 }}>
+                  <select
+                    value={sub.mode}
+                    onChange={(e) => updateSubLayer(sub.id, { mode: e.target.value as LayerMode })}
+                    style={{ flex: 1, background: 'var(--bg-panel)', border: '1px solid var(--border)', color: 'var(--text)', borderRadius: 4, padding: '3px 5px', fontSize: 11 }}
+                  >
+                    <option value="line">Line</option>
+                    <option value="fill">Fill</option>
+                    <option value="offset-fill">Offset Fill</option>
+                  </select>
+                  <input
+                    type="number"
+                    value={sub.speed}
+                    onChange={(e) => updateSubLayer(sub.id, { speed: Math.max(10, Number(e.target.value) || 100) })}
+                    title="Hastighed (mm/min)"
+                    style={{ width: 64, background: 'var(--bg-panel)', border: '1px solid var(--border)', color: 'var(--text)', borderRadius: 4, padding: '3px 5px', fontSize: 11, fontFamily: 'var(--font-mono)' }}
+                  />
+                  <input
+                    type="number"
+                    value={sub.power}
+                    onChange={(e) => updateSubLayer(sub.id, { power: Math.max(0, Math.min(100, Number(e.target.value) || 0)) })}
+                    title="Effekt (%)"
+                    style={{ width: 48, background: 'var(--bg-panel)', border: '1px solid var(--border)', color: '#fdba74', borderRadius: 4, padding: '3px 5px', fontSize: 11, fontFamily: 'var(--font-mono)' }}
+                  />
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       )}

@@ -936,13 +936,17 @@ export function generateLaserGcode(
     y: options.startFrom === 'absolute' ? options.bedHeight - p.y : -(p.y - origin.y),
   });
 
-  const layerIds = Array.from(new Set(visibleShapes.map((s) => s.layerId))).sort((a, b) => a - b);
+  const layerIds = Array.from(new Set(visibleShapes.map((s) => s.layerId))).sort((a, b) => {
+    const oa = layers[a]?.order ?? a;
+    const ob = layers[b]?.order ?? b;
+    return oa === ob ? a - b : oa - ob;
+  });
   const state = { cur: { x: 0, y: 0 }, cutDist: 0, travelDist: 0, estSec: 0 };
   const laserCmd = options.useM4 ? 'M4' : 'M3';
 
   for (const lid of layerIds) {
-    const layer = layers[lid];
-    if (!layer || !layer.output) continue;
+    const baseLayer = layers[lid];
+    if (!baseLayer || !baseLayer.output) continue;
     const rawShapes = visibleShapes.filter((s) => s.layerId === lid);
 
     // Path optimization: smaller inner shapes first, then nearest-neighbor TSP
@@ -982,93 +986,111 @@ export function generateLaserGcode(
     const outer = rawShapes.filter((s) => areaOf(s) >= medianArea);
     const sortedShapes = [...tspOrder(inner, state.cur), ...tspOrder(outer, state.cur)];
 
-    const sVal = Math.round((layer.power / 100) * options.maxS);
-    const speed = Math.max(10, layer.speed);
+    // Build list of operations: primary layer + any LightBurn-style sub-layers
+    const ops: LayerConfig[] = [
+      baseLayer,
+      ...(baseLayer.subLayers || []).map((sub, idx) => ({
+        ...baseLayer,
+        name: `${baseLayer.name} (Trin ${idx + 2})`,
+        mode: sub.mode,
+        speed: sub.speed,
+        power: sub.power,
+        passes: sub.passes,
+        lineInterval: sub.lineInterval,
+        fillAngle: sub.fillAngle,
+        overscan: sub.overscan,
+        kerf: sub.kerf,
+        airAssist: sub.airAssist,
+      })),
+    ];
 
-    lines.push(`; --- Lag ${layer.code} (${layer.name}) | ${layer.mode} | ${speed} mm/min | ${layer.power}% ---`);
-    if (layer.airAssist) lines.push('M8 ; Air Assist ON');
+    for (const layer of ops) {
+      const sVal = Math.round((layer.power / 100) * options.maxS);
+      const speed = Math.max(10, layer.speed);
 
-    for (let pass = 0; pass < Math.max(1, layer.passes); pass++) {
-      if (pass > 0 && layer.zStep !== 0) {
-        lines.push(`G91\nG0 Z${fmt(-layer.zStep)}\nG90`);
-      }
+      lines.push(`; --- Lag ${layer.code} (${layer.name}) | ${layer.mode} | ${speed} mm/min | ${layer.power}% ---`);
+      if (layer.airAssist) lines.push('M8 ; Air Assist ON');
 
-      for (const shape of sortedShapes) {
-        if (shape.kind === 'image') {
-          emitRasterImage(shape, layer, options, toMachine, lines, segments, state);
-          continue;
+      for (let pass = 0; pass < Math.max(1, layer.passes); pass++) {
+        if (pass > 0 && layer.zStep !== 0) {
+          lines.push(`G91\nG0 Z${fmt(-layer.zStep)}\nG90`);
         }
 
-        const polylines = shapeToPolylines(shape);
-        for (const poly of polylines) {
-          const pts =
-            layer.kerf !== 0 ? offsetPolyline(poly.points, poly.closed, layer.kerf) : poly.points;
-          if (pts.length < 2) continue;
+        for (const shape of sortedShapes) {
+          if (shape.kind === 'image') {
+            emitRasterImage(shape, layer, options, toMachine, lines, segments, state);
+            continue;
+          }
 
-          if (layer.mode === 'offset-fill' && poly.closed) {
-            // Concentric inward rings (LightBurn Offset Fill)
-            const interval = Math.max(0.08, layer.lineInterval || 0.15);
-            let ring = pts;
-            const b = getShapeBounds(shape);
-            const maxRings = Math.min(80, Math.ceil(Math.min(b.width, b.height) / (2 * interval)));
-            for (let rIdx = 0; rIdx < maxRings; rIdx++) {
-              if (ring.length < 3) break;
-              emitLineWithTabs(ring, true, { ...layer, tabsEnabled: false }, sVal, speed, laserCmd, toMachine, lines, segments, state);
-              const nextRing = offsetPolyline(ring, true, -interval);
-              // Stop if ring collapsed or inverted
-              if (Math.abs(signedArea(nextRing)) < 0.25 || signedArea(nextRing) * signedArea(ring) <= 0) {
-                break;
+          const polylines = shapeToPolylines(shape);
+          for (const poly of polylines) {
+            const pts =
+              layer.kerf !== 0 ? offsetPolyline(poly.points, poly.closed, layer.kerf) : poly.points;
+            if (pts.length < 2) continue;
+
+            if (layer.mode === 'offset-fill' && poly.closed) {
+              const interval = Math.max(0.08, layer.lineInterval || 0.15);
+              let ring = pts;
+              const b = getShapeBounds(shape);
+              const maxRings = Math.min(80, Math.ceil(Math.min(b.width, b.height) / (2 * interval)));
+              for (let rIdx = 0; rIdx < maxRings; rIdx++) {
+                if (ring.length < 3) break;
+                emitLineWithTabs(ring, true, { ...layer, tabsEnabled: false }, sVal, speed, laserCmd, toMachine, lines, segments, state);
+                const nextRing = offsetPolyline(ring, true, -interval);
+                if (Math.abs(signedArea(nextRing)) < 0.25 || signedArea(nextRing) * signedArea(ring) <= 0) {
+                  break;
+                }
+                ring = nextRing;
               }
-              ring = nextRing;
+            } else if (layer.mode === 'fill' && poly.closed) {
+              const fillSegs = generateScanlineFill(pts, layer.lineInterval, layer.fillAngle);
+              const overscanMm = Math.max(0, (layer.overscan / 100) * 40);
+              for (const [a, b] of fillSegs) {
+                const dx = b.x - a.x;
+                const dy = b.y - a.y;
+                const len = Math.hypot(dx, dy) || 1;
+                const ux = dx / len;
+                const uy = dy / len;
+                const leadIn = overscanMm > 0 ? { x: a.x - ux * overscanMm, y: a.y - uy * overscanMm } : a;
+                const leadOut = overscanMm > 0 ? { x: b.x + ux * overscanMm, y: b.y + uy * overscanMm } : b;
+
+                const mLeadIn = toMachine(leadIn);
+                const ma = toMachine(a);
+                const mb = toMachine(b);
+                const mLeadOut = toMachine(leadOut);
+
+                const dTravel = Math.hypot(leadIn.x - state.cur.x, leadIn.y - state.cur.y);
+                state.travelDist += dTravel;
+                state.estSec += (dTravel / 6000) * 60;
+                segments.push({ from: { ...state.cur }, to: leadIn, cut: false, color: layer.color, speed: 6000, power: 0 });
+                lines.push(`G0 X${fmt(mLeadIn.x)} Y${fmt(mLeadIn.y)}`);
+
+                if (overscanMm > 0) {
+                  lines.push(`${laserCmd} S0`);
+                  lines.push(`G1 X${fmt(ma.x)} Y${fmt(ma.y)} F${Math.round(speed)}`);
+                }
+
+                const dCut = Math.hypot(b.x - a.x, b.y - a.y);
+                state.cutDist += dCut;
+                state.estSec += (dCut / speed) * 60;
+                segments.push({ from: a, to: b, cut: true, color: layer.color, speed, power: layer.power });
+                lines.push(`${laserCmd} S${sVal}`);
+                lines.push(`G1 X${fmt(mb.x)} Y${fmt(mb.y)} F${Math.round(speed)}`);
+
+                if (overscanMm > 0) {
+                  lines.push(`G1 X${fmt(mLeadOut.x)} Y${fmt(mLeadOut.y)} S0 F${Math.round(speed)}`);
+                }
+                lines.push('M5 S0');
+                state.cur = leadOut;
+              }
+            } else {
+              emitLineWithTabs(pts, poly.closed, layer, sVal, speed, laserCmd, toMachine, lines, segments, state);
             }
-          } else if (layer.mode === 'fill' && poly.closed) {
-            const fillSegs = generateScanlineFill(pts, layer.lineInterval, layer.fillAngle);
-            const overscanMm = Math.max(0, (layer.overscan / 100) * 40);
-            for (const [a, b] of fillSegs) {
-              const dx = b.x - a.x;
-              const dy = b.y - a.y;
-              const len = Math.hypot(dx, dy) || 1;
-              const ux = dx / len;
-              const uy = dy / len;
-              const leadIn = overscanMm > 0 ? { x: a.x - ux * overscanMm, y: a.y - uy * overscanMm } : a;
-              const leadOut = overscanMm > 0 ? { x: b.x + ux * overscanMm, y: b.y + uy * overscanMm } : b;
-
-              const mLeadIn = toMachine(leadIn);
-              const ma = toMachine(a);
-              const mb = toMachine(b);
-              const mLeadOut = toMachine(leadOut);
-
-              const dTravel = Math.hypot(leadIn.x - state.cur.x, leadIn.y - state.cur.y);
-              state.travelDist += dTravel;
-              state.estSec += (dTravel / 6000) * 60;
-              segments.push({ from: { ...state.cur }, to: leadIn, cut: false, color: layer.color, speed: 6000, power: 0 });
-              lines.push(`G0 X${fmt(mLeadIn.x)} Y${fmt(mLeadIn.y)}`);
-
-              if (overscanMm > 0) {
-                lines.push(`${laserCmd} S0`);
-                lines.push(`G1 X${fmt(ma.x)} Y${fmt(ma.y)} F${Math.round(speed)}`);
-              }
-
-              const dCut = Math.hypot(b.x - a.x, b.y - a.y);
-              state.cutDist += dCut;
-              state.estSec += (dCut / speed) * 60;
-              segments.push({ from: a, to: b, cut: true, color: layer.color, speed, power: layer.power });
-              lines.push(`${laserCmd} S${sVal}`);
-              lines.push(`G1 X${fmt(mb.x)} Y${fmt(mb.y)} F${Math.round(speed)}`);
-
-              if (overscanMm > 0) {
-                lines.push(`G1 X${fmt(mLeadOut.x)} Y${fmt(mLeadOut.y)} S0 F${Math.round(speed)}`);
-              }
-              lines.push('M5 S0');
-              state.cur = leadOut;
-            }
-          } else {
-            emitLineWithTabs(pts, poly.closed, layer, sVal, speed, laserCmd, toMachine, lines, segments, state);
           }
         }
       }
+      if (layer.airAssist) lines.push('M9 ; Air Assist OFF');
     }
-    if (layer.airAssist) lines.push('M9 ; Air Assist OFF');
   }
 
   lines.push('M5 S0');
