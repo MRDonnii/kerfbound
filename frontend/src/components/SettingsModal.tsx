@@ -1,5 +1,18 @@
-import React, { useEffect, useState } from 'react';
-import { Bell, Cpu, History, RefreshCw, Save, Send, Settings, Usb, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Bell,
+  Camera,
+  Cpu,
+  Download,
+  History,
+  RefreshCw,
+  Save,
+  Send,
+  Settings,
+  Upload,
+  Usb,
+  X,
+} from 'lucide-react';
 import { api } from '../api';
 import { JobHistoryEntry, LaserView, NotifyConfig } from '../types';
 import { InfoButton } from './HelpModal';
@@ -8,6 +21,8 @@ interface Props {
   laser: LaserView | null;
   version: string;
   onRefresh: () => void;
+  onFontsUpdated: (families: string[]) => void;
+  onUploadFont: (file: File) => Promise<void>;
   onOpenHelp: (topicId: string) => void;
   onClose: () => void;
 }
@@ -26,20 +41,47 @@ const GRBL_LABELS: Record<string, string> = {
   '131': 'Arbejdsdybde Y (mm)',
 };
 
+interface RelayForm {
+  via: '' | 'shelly' | 'home_assistant' | 'remove';
+  url: string;
+  channel: string;
+  entity: string;
+}
+
 export const SettingsModal: React.FC<Props> = ({
   laser,
   version,
   onRefresh,
+  onUploadFont,
   onOpenHelp,
   onClose,
 }) => {
-  const [tab, setTab] = useState<'grbl' | 'usb' | 'history' | 'system'>('grbl');
+  const [tab, setTab] = useState<'grbl' | 'equipment' | 'usb' | 'history' | 'system'>('grbl');
   const [ports, setPorts] = useState<{ path: string; target: string | null }[]>([]);
   const [history, setHistory] = useState<JobHistoryEntry[]>([]);
   const [notifyCfg, setNotifyCfg] = useState<NotifyConfig>({ enabled: false, webhook_url: '' });
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // Equipment & Camera setup (/api/laser/setup)
+  const [setupKey, setSetupKey] = useState('');
+  const [haToken, setHaToken] = useState('');
+  const [cameraUrl, setCameraUrl] = useState('');
+  const [removeCamera, setRemoveCamera] = useState(false);
+  const [exhaust, setExhaust] = useState<RelayForm>({ via: '', url: '', channel: '0', entity: '' });
+  const [air, setAir] = useState<RelayForm>({ via: '', url: '', channel: '0', entity: '' });
+
+  // Update check state
+  const [updateInfo, setUpdateInfo] = useState<{
+    checked: boolean;
+    available: boolean;
+    latest: string | null;
+    text: string;
+  }>({ checked: false, available: false, latest: null, text: '' });
+
+  const fontInputRef = useRef<HTMLInputElement>(null);
+  const backupInputRef = useRef<HTMLInputElement>(null);
 
   const loadPorts = () => {
     api.getSerialPorts().then(setPorts).catch(() => {});
@@ -77,9 +119,241 @@ export const SettingsModal: React.FC<Props> = ({
     }
   };
 
+  const handleSaveEquipment = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const toPayload = (r: RelayForm) => ({
+        via: r.via,
+        url: r.url.trim(),
+        channel: r.via === 'shelly' ? Math.max(0, Math.min(15, Number(r.channel) || 0)) : null,
+        entity: r.entity.trim(),
+      });
+      await api.saveLaserSetup({
+        key: setupKey,
+        token: haToken.trim(),
+        camera: cameraUrl.trim(),
+        remove_camera: removeCamera,
+        exhaust: toPayload(exhaust),
+        air: toPayload(air),
+      });
+      setHaToken('');
+      setRemoveCamera(false);
+      setExhaust((e) => ({ ...e, via: '' }));
+      setAir((a) => ({ ...a, via: '' }));
+      onRefresh();
+      setMsg('Udstyrs- og kameraopsætning gemt på Pi.');
+    } catch (e) {
+      setMsg(`Fejl: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCheckUpdate = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await api.checkUpdate();
+      const latest = (res.latest as string | null | undefined) ?? null;
+      const available = Boolean(res.available || latest);
+      setUpdateInfo({
+        checked: true,
+        available,
+        latest,
+        text: available
+          ? `Ny version klar: ${latest || 'opdatering fundet'}`
+          : `Du kører allerede nyeste version (v${version}).`,
+      });
+    } catch (e) {
+      setUpdateInfo({
+        checked: true,
+        available: false,
+        latest: null,
+        text: `Kunne ikke tjekke opdatering: ${(e as Error).message}`,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    if (!window.confirm('Vil du installere opdateringen nu? Kerfbound genstarter kortvarigt.')) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      await api.startUpdate();
+      setMsg('Opdatering sat i gang! Vent ca. 15–20 sekunder og genindlæs siden.');
+    } catch (e) {
+      setMsg(`Fejl: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDownloadBackup = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const [materials, parkedVinylJobs, jobHistory] = await Promise.all([
+        api.getMaterials().catch(() => []),
+        api.getVinylArchive().catch(() => []),
+        api.getJobHistory().catch(() => []),
+      ]);
+      const safeJson = (k: string) => {
+        try {
+          const raw = localStorage.getItem(k);
+          return raw ? JSON.parse(raw) : null;
+        } catch {
+          return null;
+        }
+      };
+      const backup = {
+        format: 'kerfbound-backup-v1',
+        exportedAt: new Date().toISOString(),
+        version,
+        materials: Array.isArray(materials) ? materials : [],
+        parkedVinylJobs: Array.isArray(parkedVinylJobs) ? parkedVinylJobs : [],
+        jobHistory: Array.isArray(jobHistory) ? jobHistory : [],
+        cameraCalibration: safeJson('kerfbound-cam-cal'),
+        savedPositions: safeJson('kerfbound-saved-pos'),
+      };
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `kerfbound-backup-${dateStr}.json`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      setMsg(`Downloadede fuld backup (kerfbound-backup-${dateStr}.json).`);
+    } catch (e) {
+      setMsg(`Backup fejlede: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRestoreBackup = async (file: File) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const data = JSON.parse(await file.text()) as {
+        format?: string;
+        materials?: unknown[];
+        parkedVinylJobs?: unknown[];
+        cameraCalibration?: unknown;
+        savedPositions?: unknown;
+      };
+      if (data.format !== 'kerfbound-backup-v1') {
+        throw new Error('Ugyldig backup-fil (forventede kerfbound-backup-v1).');
+      }
+      if (Array.isArray(data.materials)) {
+        await api.saveMaterials(data.materials as Parameters<typeof api.saveMaterials>[0]);
+      }
+      if (Array.isArray(data.parkedVinylJobs)) {
+        for (const job of data.parkedVinylJobs) {
+          if (job && typeof job === 'object' && 'id' in job) {
+            await api.saveVinylArchive(job as Parameters<typeof api.saveVinylArchive>[0]);
+          }
+        }
+      }
+      if (data.cameraCalibration) {
+        try {
+          localStorage.setItem('kerfbound-cam-cal', JSON.stringify(data.cameraCalibration));
+        } catch {
+          // ignore
+        }
+      }
+      if (data.savedPositions) {
+        try {
+          localStorage.setItem('kerfbound-saved-pos', JSON.stringify(data.savedPositions));
+        } catch {
+          // ignore
+        }
+      }
+      onRefresh();
+      setMsg('Backup gendannet! Genindlæs siden hvis kamera-/positions-data er ændret.');
+    } catch (e) {
+      setMsg(`Gendan fejlede: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const renderRelayEditor = (
+    title: string,
+    state: RelayForm,
+    setState: React.Dispatch<React.SetStateAction<RelayForm>>
+  ) => (
+    <div className="card">
+      <div className="card-title">
+        <span>{title}</span>
+      </div>
+      <div className="form-grid">
+        <div className="field">
+          <label>Handling / Type</label>
+          <select
+            value={state.via}
+            onChange={(e) => setState({ ...state, via: e.target.value as RelayForm['via'] })}
+          >
+            <option value="">Uændret</option>
+            <option value="shelly">Shelly (lokal IP)</option>
+            <option value="home_assistant">Home Assistant (switch)</option>
+            <option value="remove">Fjern tilbehør</option>
+          </select>
+        </div>
+        {state.via === 'shelly' && (
+          <>
+            <div className="field">
+              <label>Shelly lokal IPv4</label>
+              <input
+                type="text"
+                placeholder="10.0.0.xx"
+                value={state.url}
+                onChange={(e) => setState({ ...state, url: e.target.value })}
+              />
+            </div>
+            <div className="field">
+              <label>Kanal (0–15)</label>
+              <input
+                type="number"
+                min={0}
+                max={15}
+                value={state.channel}
+                onChange={(e) => setState({ ...state, channel: e.target.value })}
+              />
+            </div>
+          </>
+        )}
+        {state.via === 'home_assistant' && (
+          <>
+            <div className="field">
+              <label>Home Assistant URL</label>
+              <input
+                type="url"
+                placeholder="http://10.0.0.xx:8123"
+                value={state.url}
+                onChange={(e) => setState({ ...state, url: e.target.value })}
+              />
+            </div>
+            <div className="field">
+              <label>Switch-entitet</label>
+              <input
+                type="text"
+                placeholder="switch.udsugning"
+                value={state.entity}
+                onChange={(e) => setState({ ...state, entity: e.target.value })}
+              />
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" style={{ width: 'min(640px, 95vw)' }} onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card" style={{ width: 'min(720px, 96vw)' }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <span className="row">
             <Settings size={16} color="var(--accent)" />
@@ -93,16 +367,19 @@ export const SettingsModal: React.FC<Props> = ({
 
         <div className="dock-tabs">
           <button className={`dock-tab ${tab === 'grbl' ? 'active' : ''}`} onClick={() => setTab('grbl')}>
-            <Cpu size={13} /> GRBL Firmware ($$)
+            <Cpu size={13} /> GRBL
+          </button>
+          <button className={`dock-tab ${tab === 'equipment' ? 'active' : ''}`} onClick={() => setTab('equipment')}>
+            <Camera size={13} /> Udstyr &amp; Kamera
           </button>
           <button className={`dock-tab ${tab === 'usb' ? 'active' : ''}`} onClick={() => setTab('usb')}>
-            <Usb size={13} /> USB-porte
+            <Usb size={13} /> USB
           </button>
           <button className={`dock-tab ${tab === 'history' ? 'active' : ''}`} onClick={() => setTab('history')}>
-            <History size={13} /> Historik &amp; Besked
+            <History size={13} /> Historik
           </button>
           <button className={`dock-tab ${tab === 'system' ? 'active' : ''}`} onClick={() => setTab('system')}>
-            <Settings size={13} /> System &amp; Info
+            <Settings size={13} /> System &amp; Backup
           </button>
         </div>
 
@@ -181,6 +458,101 @@ export const SettingsModal: React.FC<Props> = ({
             </>
           )}
 
+          {tab === 'equipment' && (
+            <>
+              <div className="card">
+                <div className="card-title">
+                  <span>Kamera RTSP-adresse</span>
+                </div>
+                <div className="field">
+                  <label>RTSP / RTSPS URL (efterlad tom for uændret)</label>
+                  <input
+                    type="text"
+                    placeholder="rtsps://..."
+                    value={cameraUrl}
+                    disabled={removeCamera}
+                    onChange={(e) => setCameraUrl(e.target.value)}
+                  />
+                </div>
+                <label className="row" style={{ cursor: 'pointer', fontSize: 12 }}>
+                  <input
+                    type="checkbox"
+                    checked={removeCamera}
+                    onChange={(e) => setRemoveCamera(e.target.checked)}
+                  />
+                  Fjern nuværende kamera-URL
+                </label>
+              </div>
+
+              {renderRelayEditor('Udsugning (Exhaust)', exhaust, setExhaust)}
+              {renderRelayEditor('Air Assist (Luft)', air, setAir)}
+
+              {(exhaust.via !== '' || air.via !== '') && (
+                <div className="card">
+                  <div className="card-title">
+                    <span>Sikkerhed &amp; Tokens (påkrævet ved relæ-ændringer)</span>
+                  </div>
+                  <div className="form-grid">
+                    <div className="field">
+                      <label>Opsætningsnøgle (KERFBOUND_SETUP_KEY)</label>
+                      <input
+                        type="password"
+                        value={setupKey}
+                        onChange={(e) => setSetupKey(e.target.value)}
+                        placeholder="Indtast opsætningsnøgle"
+                      />
+                    </div>
+                    {(exhaust.via === 'home_assistant' || air.via === 'home_assistant') && (
+                      <div className="field">
+                        <label>Home Assistant Token (valgfrit ved opdatering)</label>
+                        <input
+                          type="password"
+                          value={haToken}
+                          onChange={(e) => setHaToken(e.target.value)}
+                          placeholder="Long-lived access token"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="row-between">
+                <button
+                  className="btn"
+                  disabled={busy}
+                  onClick={() => fontInputRef.current?.click()}
+                >
+                  <Upload size={13} /> Upload skrifttype (.ttf / .otf)
+                </button>
+                <input
+                  ref={fontInputRef}
+                  type="file"
+                  accept=".ttf,.otf,.ttc"
+                  hidden
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!f) return;
+                    setBusy(true);
+                    setMsg(null);
+                    try {
+                      await onUploadFont(f);
+                      setMsg(`Skrifttype "${f.name}" uploadet til Pi’en!`);
+                    } catch (err) {
+                      setMsg(`Fejl: ${(err as Error).message}`);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                />
+                <button className="btn btn-primary" disabled={busy} onClick={handleSaveEquipment}>
+                  <Save size={13} /> Gem udstyr &amp; kamera
+                </button>
+              </div>
+            </>
+          )}
+
           {tab === 'usb' && (
             <>
               <div className="row-between">
@@ -234,7 +606,7 @@ export const SettingsModal: React.FC<Props> = ({
                   <label>Webhook URL (fx Home Assistant automation webhook)</label>
                   <input
                     type="url"
-                    placeholder="http://10.0.0.25:8123/api/webhook/kerfbound_done"
+                    placeholder="http://din-home-assistant:8123/api/webhook/kerfbound_done"
                     value={notifyCfg.webhook_url}
                     onChange={(e) => setNotifyCfg({ ...notifyCfg, webhook_url: e.target.value })}
                   />
@@ -316,20 +688,75 @@ export const SettingsModal: React.FC<Props> = ({
           )}
 
           {tab === 'system' && (
-            <div className="card">
-              <div className="row-between">
-                <span>Kerfbound Studio version</span>
-                <strong style={{ fontFamily: 'var(--font-mono)' }}>v{version}</strong>
+            <>
+              <div className="card">
+                <div className="row-between">
+                  <span>Kerfbound Studio version</span>
+                  <strong style={{ fontFamily: 'var(--font-mono)' }}>v{version}</strong>
+                </div>
+                <div className="row-between">
+                  <span>Platform</span>
+                  <span style={{ color: 'var(--text-muted)' }}>Raspberry Pi · Rust + Embedded React/TS</span>
+                </div>
+                <div className="row-between">
+                  <span>Auto-gem af arbejdsflade</span>
+                  <span style={{ color: 'var(--ok)' }}>Aktiv (localStorage)</span>
+                </div>
               </div>
-              <div className="row-between">
-                <span>Platform</span>
-                <span style={{ color: 'var(--text-muted)' }}>Raspberry Pi · Rust + Embedded React/TS</span>
+
+              <div className="card">
+                <div className="card-title">
+                  <span>Softwareopdatering (GitHub)</span>
+                </div>
+                <div className="row">
+                  <button className="btn" disabled={busy} onClick={handleCheckUpdate}>
+                    <RefreshCw size={13} /> Søg efter opdatering
+                  </button>
+                  {updateInfo.available && (
+                    <button className="btn btn-primary" disabled={busy} onClick={handleInstallUpdate}>
+                      <Download size={13} /> Installér opdatering
+                    </button>
+                  )}
+                </div>
+                {updateInfo.text && (
+                  <div style={{ fontSize: 12, color: updateInfo.available ? 'var(--accent)' : 'var(--text-muted)' }}>
+                    {updateInfo.text}
+                  </div>
+                )}
               </div>
-              <div className="row-between">
-                <span>Auto-gem af arbejdsflade</span>
-                <span style={{ color: 'var(--ok)' }}>Aktiv (localStorage)</span>
+
+              <div className="card">
+                <div className="card-title">
+                  <span>Værksteds-backup &amp; Gendan (.json)</span>
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  Samler materialeprofiler, parkerede vinyl-opgaver, job-historik, kamera-kalibrering og gemte laser-positioner i én fil.
+                </div>
+                <div className="row">
+                  <button className="btn btn-primary" disabled={busy} onClick={handleDownloadBackup}>
+                    <Download size={13} /> Download fuld backup
+                  </button>
+                  <button
+                    className="btn"
+                    disabled={busy}
+                    onClick={() => backupInputRef.current?.click()}
+                  >
+                    <Upload size={13} /> Gendan fra backup…
+                  </button>
+                  <input
+                    ref={backupInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    hidden
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (f) handleRestoreBackup(f);
+                    }}
+                  />
+                </div>
               </div>
-            </div>
+            </>
           )}
 
           {msg && <div style={{ fontSize: 12, color: 'var(--accent)' }}>{msg}</div>}

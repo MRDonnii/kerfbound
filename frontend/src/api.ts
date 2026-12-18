@@ -28,7 +28,8 @@ export const api = {
   getVersion: () => apiJson<{ version: string }>('/api/version'),
   getStatus: () => apiJson<SystemStatus>('/api/status'),
   getSerialPorts: () => apiJson<{ path: string; target: string | null }[]>('/api/serial-ports'),
-  checkUpdate: () => apiJson<Record<string, unknown>>('/api/update'),
+  checkUpdate: () =>
+    apiJson<{ current?: string; latest?: string | null; available?: boolean }>('/api/update'),
   startUpdate: () => apiJson<Record<string, unknown>>('/api/update', { method: 'POST' }),
   saveLaserSetup: (payload: Record<string, unknown>) =>
     apiJson<Record<string, unknown>>('/api/laser/setup', {
@@ -107,6 +108,28 @@ export const api = {
 
   // Fonts & TrueType vector text + Vinyl Design
   getFonts: () => apiJson<string[] | { families?: string[] }>('/api/fonts'),
+  uploadFont: async (file: File): Promise<string[]> => {
+    const res = await fetch('/api/fonts', {
+      method: 'POST',
+      headers: {
+        'X-Megacut': '1',
+        'Content-Type': 'application/octet-stream',
+      },
+      body: await file.arrayBuffer(),
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const body = await res.json();
+        if (body?.error) msg = body.error;
+      } catch {
+        const txt = await res.text();
+        if (txt) msg = txt;
+      }
+      throw new Error(msg);
+    }
+    return res.json() as Promise<string[]>;
+  },
   textToPaths: (text: string, family: string, bold = false, italic = false) =>
     apiJson<{ paths: [number, number][][]; width: number; height: number }>('/api/design', {
       method: 'POST',

@@ -1,5 +1,5 @@
-import React from 'react';
-import { Image as ImageIcon, Sliders, Spline } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Image as ImageIcon, Sliders, Spline, Upload } from 'lucide-react';
 import { CadShape, DitherMode, ImageShape, TextShape } from '../types';
 import { InfoButton } from './HelpModal';
 
@@ -8,6 +8,7 @@ interface Props {
   fontFamilies: string[];
   onUpdate: (patch: Partial<CadShape>) => void;
   onVectorizeText: (txt: TextShape) => void;
+  onUploadFont: (file: File) => Promise<void>;
   onOpenTrace: (img: ImageShape) => void;
   onOpenHelp: (topicId: string) => void;
 }
@@ -17,9 +18,12 @@ export const ShapePropertiesCard: React.FC<Props> = ({
   fontFamilies,
   onUpdate,
   onVectorizeText,
+  onUploadFont,
   onOpenTrace,
   onOpenHelp,
 }) => {
+  const fontInputRef = useRef<HTMLInputElement>(null);
+  const [uploadingFont, setUploadingFont] = useState(false);
   if (shape.kind === 'rect') {
     return (
       <div className="card">
@@ -113,19 +117,48 @@ export const ShapePropertiesCard: React.FC<Props> = ({
           </div>
           <div className="field">
             <label>Skrifttype (TrueType)</label>
-            <select
-              value={shape.fontFamily}
-              onChange={(e) => onUpdate({ fontFamily: e.target.value } as Partial<CadShape>)}
-            >
-              <option value="sans-serif">Sans-Serif</option>
-              <option value="serif">Serif</option>
-              <option value="monospace">Monospace</option>
-              {fontFamilies.map((f) => (
-                <option key={f} value={f}>
-                  {f}
-                </option>
-              ))}
-            </select>
+            <div className="row" style={{ gap: 4 }}>
+              <select
+                style={{ flex: 1 }}
+                value={shape.fontFamily}
+                onChange={(e) => onUpdate({ fontFamily: e.target.value } as Partial<CadShape>)}
+              >
+                <option value="sans-serif">Sans-Serif</option>
+                <option value="serif">Serif</option>
+                <option value="monospace">Monospace</option>
+                {fontFamilies.map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="btn btn-icon"
+                disabled={uploadingFont}
+                title="Upload egen .ttf / .otf / .ttc skrifttype til Pi’en"
+                onClick={() => fontInputRef.current?.click()}
+              >
+                <Upload size={13} />
+              </button>
+              <input
+                ref={fontInputRef}
+                type="file"
+                accept=".ttf,.otf,.ttc"
+                hidden
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!f) return;
+                  setUploadingFont(true);
+                  try {
+                    await onUploadFont(f);
+                  } finally {
+                    setUploadingFont(false);
+                  }
+                }}
+              />
+            </div>
           </div>
         </div>
         <button className="btn btn-primary" onClick={() => onVectorizeText(shape)}>

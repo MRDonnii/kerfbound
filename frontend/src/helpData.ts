@@ -231,12 +231,27 @@ export const HELP_TOPICS: HelpTopic[] = [
     whatItDoes:
       'Henter live-billede fra laserens RTSP-kamera og viser det gennemsigtigt i 810 × 460 mm arbejdsområdet.',
     steps: [
-      'Klik på "Kamera" i topbaren for at slå overlay til/fra på arbejdsfladen.',
-      'Åbn fanen "Kam" i højre panel for at justere Gennemsigtighed, X/Y-forskydning (mm), X/Y-skala og spejling.',
-      'Læg et stykke pap med et kendt 100×100 mm kvadrat på bordet, og justér X/Y/skala til kameraet flugter med gitteret.',
+      'Klik på "Kamera" i topbaren for at slå baggrunds-overlay til/fra — billedet fryses automatisk (som i LightBurn), så det står helt roligt mens du placerer dit design.',
+      'Klik på opdatér-knappen ved siden af "Kamera" i topbaren (eller "Opdatér baggrund på canvas" i Kam-fanen) når du lægger et nyt emne på bordet.',
+      'Åbn fanen "Kam" i højre panel for 4-punkts perspektiv-kalibrering, gennemsigtighed, X/Y-forskydning (mm), skala, spejling eller valgfri live auto-opdatering.',
     ],
     tips: [
-      'Din kalibrering gemmes automatisk i browseren.',
+      'Din kalibrering gemmes automatisk i browseren og følger med i "Download fuld backup" under Indstillinger.',
+    ],
+  },
+  {
+    id: 'fonts-focus-backup',
+    title: 'Automatisk Vektor-tekst, Font-upload, Fokus-test & Backup',
+    category: 'system',
+    summary: 'Sådan skæres redigerbar tekst automatisk som ægte bogstaver, upload af egne skrifttyper, ramp-fokustest samt udstyrsopsætning og backup.',
+    keywords: ['tekst', 'font', 'skrifttype', 'upload', 'ttf', 'otf', 'fokus', 'ramp', 'backup', 'gendan', 'opdatering', 'udsugning', 'air assist', 'shelly', 'home assistant', 'rtsp'],
+    whatItDoes:
+      'Kerfbound konverterer automatisk tekst-objekter til ægte TrueType vektor-stier ved Forhåndsvisning, Laser-job, G-code/SVG-eksport og Vinyl-skærekø — mens teksten forbliver redigerbar på arbejdsfladen.',
+    steps: [
+      'Font-upload: Markér et tekst-objekt og klik upload-ikonet ved siden af skrifttypen (eller i Indstillinger → Udstyr & Kamera) for at tilføje egne .ttf/.otf/.ttc filer på Pi’en.',
+      'Fokus-test: Åbn Værktøjer → Fokus, læg et stykke træ skråt på bordet og kør testen. Den tyndeste linje viser laserens præcise fokushøjde (midterlinjen er 10 mm længere som reference).',
+      'Udstyr & Kamera: Åbn Tandhjul → Udstyr & Kamera for at konfigurere RTSP-kamera, Udsugning og Air Assist (Shelly eller Home Assistant).',
+      'Backup & Opdatering: Åbn Tandhjul → System & Backup for at søge efter opdateringer samt downloade/gendanne én samlet JSON-backup med alle materialer, parkerede vinyl-opgaver og kalibrering.',
     ],
   },
   {

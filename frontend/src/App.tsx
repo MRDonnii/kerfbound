@@ -32,6 +32,7 @@ import {
 import { loadImageAsync, maskImageWithPolylines } from './imaging';
 import { parseDxfToShapes } from './dxf';
 import { BooleanOp, performBoolean } from './boolean';
+import { resolveVectorizedShapes } from './textVector';
 import {
   CadShape,
   CameraCalibration,
@@ -97,6 +98,8 @@ export const App: React.FC = () => {
   const [snapGrid, setSnapGrid] = useState(true);
   const [lockAspect, setLockAspect] = useState(true);
   const [cameraOverlay, setCameraOverlay] = useState(false);
+  const [cameraSnapshotNonce, setCameraSnapshotNonce] = useState(() => Date.now());
+  const [cameraLiveRefresh, setCameraLiveRefresh] = useState(false);
   const [zoomFitNonce, setZoomFitNonce] = useState(0);
 
   // Shapes + Undo/Redo (auto-restored from localStorage)
@@ -182,6 +185,8 @@ export const App: React.FC = () => {
   const [consoleLog, setConsoleLog] = useState<ConsoleEntry[]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [vinylPreviewOpen, setVinylPreviewOpen] = useState(false);
+  const [resolvedGcode, setResolvedGcode] = useState<ReturnType<typeof generateLaserGcode> | null>(null);
+  const [resolvedVinylPreview, setResolvedVinylPreview] = useState<ReturnType<typeof generateVinylPreview> | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const notify = useCallback((msg: string) => {
@@ -809,15 +814,39 @@ export const App: React.FC = () => {
     [vinylPreviewOpen, shapes, vinylConfig]
   );
 
-  const handleExportSvg = () => {
-    const svg = exportShapesToSvg(shapes, false, false, false);
+  const handleOpenPreview = async () => {
+    if (mode === 'laser') {
+      const resolved = await resolveVectorizedShapes(gcodeShapes, fontFamilies);
+      setResolvedGcode(generateLaserGcode(resolved, layers, laserOptions));
+      setPreviewOpen(true);
+    } else {
+      const resolved = await resolveVectorizedShapes(shapes, fontFamilies);
+      setResolvedVinylPreview(generateVinylPreview(resolved, vinylConfig));
+      setVinylPreviewOpen(true);
+    }
+  };
+
+  const handleUploadFont = async (file: File) => {
+    try {
+      const families = await api.uploadFont(file);
+      if (Array.isArray(families)) setFontFamilies(families);
+      notify(`Uploadet skrifttype: ${file.name}`);
+    } catch (err) {
+      notify(`Font-upload fejlede: ${(err as Error).message}`);
+      throw err;
+    }
+  };
+
+  const handleExportSvg = async () => {
+    const resolved = await resolveVectorizedShapes(shapes, fontFamilies);
+    const svg = exportShapesToSvg(resolved, false, false, false);
     const blob = new Blob([svg], { type: 'image/svg+xml' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `${projectName.replace(/\s+/g, '-')}.svg`;
     a.click();
     URL.revokeObjectURL(a.href);
-    notify('Eksporterede ren .svg fil');
+    notify('Eksporterede ren .svg fil med ægte vektor-tekst');
   };
 
   const handleMaskImage = async () => {
@@ -847,8 +876,10 @@ export const App: React.FC = () => {
       }
     }
   };
-  const handleExportGcode = () => {
-    const blob = new Blob([gcodeResult.gcode], { type: 'text/plain' });
+  const handleExportGcode = async () => {
+    const resolved = await resolveVectorizedShapes(gcodeShapes, fontFamilies);
+    const built = generateLaserGcode(resolved, layers, laserOptions);
+    const blob = new Blob([built.gcode], { type: 'text/plain' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `${projectName.replace(/\s+/g, '-')}.gcode`;
@@ -885,8 +916,10 @@ export const App: React.FC = () => {
     withBusy(async () => {
       setPreviewOpen(false);
       const t0 = Date.now();
-      notify('Sender G-code job til laseren…');
-      const res = await api.runLaserGcode(gcodeResult.gcode);
+      notify('Klargør og sender G-code job til laseren…');
+      const resolved = await resolveVectorizedShapes(gcodeShapes, fontFamilies);
+      const built = generateLaserGcode(resolved, layers, laserOptions);
+      const res = await api.runLaserGcode(built.gcode);
       setLaser(res.laser);
       api
         .addJobHistory({
@@ -904,8 +937,9 @@ export const App: React.FC = () => {
   const handleSendVinyl = () =>
     withBusy(async () => {
       if (shapes.length === 0) throw new Error('Tegn eller importér noget først.');
+      const resolved = await resolveVectorizedShapes(shapes, fontFamilies);
       const svg = exportShapesToSvg(
-        shapes,
+        resolved,
         vinylConfig.mirrorX,
         Boolean(vinylConfig.weedingLines),
         Boolean(vinylConfig.weedingVertical)
@@ -1088,12 +1122,18 @@ export const App: React.FC = () => {
         onOpenGenerators={() => setGeneratorsOpen(true)}
         onExportSvg={handleExportSvg}
         onExportGcode={handleExportGcode}
-        onOpenPreview={() => {
-          if (mode === 'laser') setPreviewOpen(true);
-          else setVinylPreviewOpen(true);
-        }}
+        onOpenPreview={handleOpenPreview}
         cameraOverlay={cameraOverlay}
-        onToggleCameraOverlay={() => setCameraOverlay((v) => !v)}
+        onToggleCameraOverlay={() => {
+          setCameraOverlay((v) => {
+            if (!v) setCameraSnapshotNonce(Date.now());
+            return !v;
+          });
+        }}
+        onRefreshCameraSnapshot={() => {
+          setCameraSnapshotNonce(Date.now());
+          notify('Opdaterede kamera-baggrund');
+        }}
         laser={laser}
         vinyl={vinylStatus}
         network={network}
@@ -1148,6 +1188,8 @@ export const App: React.FC = () => {
             activeLayerId={activeLayerId}
             snapGrid={snapGrid}
             cameraOverlay={cameraOverlay}
+            cameraSnapshotNonce={cameraSnapshotNonce}
+            cameraLiveRefresh={cameraLiveRefresh}
             cameraCalibration={cameraCalibration}
             laser={laser}
             laserOptions={laserOptions}
@@ -1229,6 +1271,7 @@ export const App: React.FC = () => {
                       )
                     }
                     onVectorizeText={handleVectorizeText}
+                    onUploadFont={handleUploadFont}
                     onOpenTrace={(img) => setTraceTarget(img)}
                     onOpenHelp={openHelp}
                   />
@@ -1366,8 +1409,19 @@ export const App: React.FC = () => {
                 {rightTab === 'camera' && (
                   <CameraPanel
                     overlayEnabled={cameraOverlay}
+                    liveRefresh={cameraLiveRefresh}
                     calibration={cameraCalibration}
-                    onToggleOverlay={() => setCameraOverlay((v) => !v)}
+                    onToggleOverlay={() => {
+                      setCameraOverlay((v) => {
+                        if (!v) setCameraSnapshotNonce(Date.now());
+                        return !v;
+                      });
+                    }}
+                    onToggleLiveRefresh={() => setCameraLiveRefresh((v) => !v)}
+                    onRefreshSnapshot={() => {
+                      setCameraSnapshotNonce(Date.now());
+                      notify('Opdaterede kamera-baggrund');
+                    }}
                     onUpdateCalibration={updateCameraCal}
                     onResetCalibration={() => updateCameraCal(DEFAULT_CAM_CAL)}
                     onOpenHelp={openHelp}
@@ -1403,6 +1457,7 @@ export const App: React.FC = () => {
                       )
                     }
                     onVectorizeText={handleVectorizeText}
+                    onUploadFont={handleUploadFont}
                     onOpenTrace={(img) => setTraceTarget(img)}
                     onOpenHelp={openHelp}
                   />
@@ -1421,7 +1476,7 @@ export const App: React.FC = () => {
                     notify(`Pakkede ${nested.length} objekt(er) tæt på ${vinylConfig.areaX} mm rulle`);
                   }}
                   onTestCut={handleVinylTestCut}
-                  onOpenPreview={() => setVinylPreviewOpen(true)}
+                  onOpenPreview={handleOpenPreview}
                   onAddRegMarks={() => {
                     const b = getSelectionBounds(selectedShapes.length > 0 ? selectedShapes : shapes);
                     if (!b) return;
@@ -1500,7 +1555,7 @@ export const App: React.FC = () => {
 
       {previewOpen && (
         <PreviewModal
-          result={gcodeResult}
+          result={resolvedGcode || gcodeResult}
           bedWidth={laserOptions.bedWidth}
           bedHeight={laserOptions.bedHeight}
           onClose={() => setPreviewOpen(false)}
@@ -1509,9 +1564,9 @@ export const App: React.FC = () => {
         />
       )}
 
-      {vinylPreviewOpen && vinylPreviewResult && (
+      {vinylPreviewOpen && (resolvedVinylPreview || vinylPreviewResult) && (
         <VinylPreviewModal
-          result={vinylPreviewResult}
+          result={(resolvedVinylPreview || vinylPreviewResult)!}
           rollWidthMm={vinylConfig.areaX}
           onClose={() => setVinylPreviewOpen(false)}
           onSendToQueue={handleSendVinyl}
@@ -1583,6 +1638,8 @@ export const App: React.FC = () => {
           laser={laser}
           version={version}
           onRefresh={refreshHardware}
+          onFontsUpdated={setFontFamilies}
+          onUploadFont={handleUploadFont}
           onOpenHelp={openHelp}
           onClose={() => setSettingsOpen(false)}
         />

@@ -1,13 +1,16 @@
 import React, { useState } from 'react';
-import { Barcode, Box, Flame, Grid3X3, List, Play, QrCode, Sliders, Sparkles, Type, X } from 'lucide-react';
+import { Barcode, Box, Crosshair, Flame, Grid3X3, List, Play, QrCode, Sliders, Sparkles, Type, X } from 'lucide-react';
 import {
   BoxMakerParams,
+  FocusRampParams,
   MaterialTestParams,
   createQuickShape,
   generateBarcode,
   generateCircularArray,
   generateCurvedText,
   generateFingerBox,
+  generateFocusRampGcode,
+  generateFocusRampShapes,
   generateGridArray,
   generateMaterialTestGcode,
   generateMaterialTestShapes,
@@ -17,7 +20,7 @@ import { adjustSlotThickness, getSelectionBounds, moveShape, uid } from '../geom
 import { CadShape, LaserJobOptions } from '../types';
 import { InfoButton } from './HelpModal';
 
-type GenTab = 'mattest' | 'box' | 'array' | 'batch' | 'curved' | 'qr' | 'barcode' | 'slots' | 'shapes';
+type GenTab = 'mattest' | 'focus' | 'box' | 'array' | 'batch' | 'curved' | 'qr' | 'barcode' | 'slots' | 'shapes';
 
 interface Props {
   initialTab?: GenTab;
@@ -81,6 +84,15 @@ export const GeneratorsModal: React.FC<Props> = ({
   const [batchText, setBatchText] = useState('Anders\nSofie\nMikkel\nFreja');
   const [batchCols, setBatchCols] = useState(3);
   const [slots, setSlots] = useState({ oldMm: 3.0, newMm: 3.2 });
+  const [focus, setFocus] = useState<FocusRampParams>({
+    lines: 11,
+    lengthMm: 60,
+    spacingMm: 4,
+    speed: 1000,
+    power: 35,
+    originX: 30,
+    originY: 30,
+  });
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -102,6 +114,9 @@ export const GeneratorsModal: React.FC<Props> = ({
         <div className="dock-tabs">
           <button className={`dock-tab ${tab === 'mattest' ? 'active' : ''}`} onClick={() => setTab('mattest')}>
             <Flame size={13} /> Materialetest
+          </button>
+          <button className={`dock-tab ${tab === 'focus' ? 'active' : ''}`} onClick={() => setTab('focus')}>
+            <Crosshair size={13} /> Fokus
           </button>
           <button className={`dock-tab ${tab === 'box' ? 'active' : ''}`} onClick={() => setTab('box')}>
             <Box size={13} /> Box Maker
@@ -195,6 +210,107 @@ export const GeneratorsModal: React.FC<Props> = ({
                   }}
                 >
                   <Play size={14} /> Kør testkort på laser
+                </button>
+              </div>
+            </>
+          )}
+
+          {tab === 'focus' && (
+            <>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                Læg et stykke træ skråt på laserbordet (fx hævet i den ene ende) og kør fokus-testen. Den tyndeste, skarpeste linje angiver laserens præcise fokuspunkt (midterlinjen er 10 mm længere som reference).
+              </div>
+              <div className="form-grid">
+                <div className="field">
+                  <label>Antal linjer</label>
+                  <input
+                    type="number"
+                    min={3}
+                    max={41}
+                    value={focus.lines}
+                    onChange={(e) => setFocus({ ...focus, lines: Math.max(3, Number(e.target.value) || 11) })}
+                  />
+                </div>
+                <div className="field">
+                  <label>Linjelængde (mm)</label>
+                  <input
+                    type="number"
+                    min={10}
+                    max={300}
+                    value={focus.lengthMm}
+                    onChange={(e) => setFocus({ ...focus, lengthMm: Math.max(10, Number(e.target.value) || 60) })}
+                  />
+                </div>
+                <div className="field">
+                  <label>Afstand mellem linjer (mm)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={25}
+                    step={0.5}
+                    value={focus.spacingMm}
+                    onChange={(e) => setFocus({ ...focus, spacingMm: Math.max(1, Number(e.target.value) || 4) })}
+                  />
+                </div>
+                <div className="field">
+                  <label>Hastighed (mm/min)</label>
+                  <input
+                    type="number"
+                    min={100}
+                    max={10000}
+                    step={100}
+                    value={focus.speed}
+                    onChange={(e) => setFocus({ ...focus, speed: Math.max(100, Number(e.target.value) || 1000) })}
+                  />
+                </div>
+                <div className="field">
+                  <label>Effekt (%)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={focus.power}
+                    onChange={(e) => setFocus({ ...focus, power: Math.max(1, Math.min(100, Number(e.target.value) || 35)) })}
+                  />
+                </div>
+                <div className="field">
+                  <label>Startposition X / Y (mm)</label>
+                  <div className="row">
+                    <input
+                      type="number"
+                      min={0}
+                      max={800}
+                      value={focus.originX}
+                      onChange={(e) => setFocus({ ...focus, originX: Math.max(0, Number(e.target.value) || 0) })}
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      max={450}
+                      value={focus.originY}
+                      onChange={(e) => setFocus({ ...focus, originY: Math.max(0, Number(e.target.value) || 0) })}
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="row-between" style={{ paddingTop: 6 }}>
+                <button
+                  className="btn"
+                  onClick={() => {
+                    onAddShapes(generateFocusRampShapes(focus, activeLayerId), `Fokus-rampe (${focus.lines} linjer)`);
+                    onClose();
+                  }}
+                >
+                  Indsæt på arbejdsflade
+                </button>
+                <button
+                  className="btn btn-primary"
+                  onClick={() => {
+                    onRunMaterialTestGcode(generateFocusRampGcode(focus, laserOptions));
+                    onClose();
+                  }}
+                >
+                  <Play size={14} /> Kør fokus-test på laser
                 </button>
               </div>
             </>

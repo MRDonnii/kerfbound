@@ -5,8 +5,11 @@ import { InfoButton } from './HelpModal';
 
 interface Props {
   overlayEnabled: boolean;
+  liveRefresh: boolean;
   calibration: CameraCalibration;
   onToggleOverlay: () => void;
+  onToggleLiveRefresh: () => void;
+  onRefreshSnapshot: () => void;
   onUpdateCalibration: (patch: Partial<CameraCalibration>) => void;
   onResetCalibration: () => void;
   onOpenHelp: (topicId: string) => void;
@@ -14,8 +17,11 @@ interface Props {
 
 export const CameraPanel: React.FC<Props> = ({
   overlayEnabled,
+  liveRefresh,
   calibration,
   onToggleOverlay,
+  onToggleLiveRefresh,
+  onRefreshSnapshot,
   onUpdateCalibration,
   onResetCalibration,
   onOpenHelp,
@@ -122,6 +128,28 @@ export const CameraPanel: React.FC<Props> = ({
             <Crosshair size={13} /> 4-pkt
           </button>
         </div>
+
+        <div className="row-between" style={{ paddingTop: 2 }}>
+          <button
+            className="btn"
+            style={{ flex: 1, fontSize: 11 }}
+            onClick={() => {
+              setNonce(Date.now());
+              onRefreshSnapshot();
+            }}
+            title="Tag et frisk frosset snapshot og vis som baggrund på arbejdsfladen"
+          >
+            <RefreshCw size={12} /> Opdatér baggrund på canvas
+          </button>
+        </div>
+        <label className="row" style={{ cursor: 'pointer', fontSize: 11.5, color: 'var(--text-muted)' }}>
+          <input
+            type="checkbox"
+            checked={liveRefresh}
+            onChange={onToggleLiveRefresh}
+          />
+          Auto-opdatér live (hvert 2,5 sek.)
+        </label>
       </div>
 
       <div className="card">

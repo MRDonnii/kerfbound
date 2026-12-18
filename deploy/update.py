@@ -10,7 +10,7 @@ import time
 from urllib.request import Request, urlopen
 
 API = "https://api.github.com/repos/MRDonnii/kerfbound/releases/latest"
-ASSET = "kerfbound-armv7-linux"
+ASSETS = ("kerfbound-armv7-linux-musl", "kerfbound-armv7-linux")
 SERVICE = "kerfbound.service"
 HEALTH = "http://127.0.0.1:8080/api/version"
 
@@ -25,17 +25,26 @@ def fetch(url, limit, timeout=15):
     return data
 
 def version(text):
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", text):
+    m = re.fullmatch(r"([0-9]+)\.([0-9]+)\.([0-9]+)(?:-(alpha|beta)\.([0-9]+))?", text)
+    if not m:
         raise RuntimeError("Unsupported release version")
-    return tuple(map(int, text.split(".")))
+    major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    pre_label, pre_num = m.group(4), m.group(5)
+    if pre_label is None:
+        return (major, minor, patch, 2, 0)
+    pre_rank = 0 if pre_label == "alpha" else 1
+    return (major, minor, patch, pre_rank, int(pre_num))
 
 def latest(current):
     data = json.loads(fetch(API, 1_000_000))
     tag = data["tag_name"]
     if version(tag.removeprefix("v")) <= version(current):
         return None
-    asset = next(a for a in data["assets"] if a["name"] == ASSET)
-    url = f"https://github.com/MRDonnii/kerfbound/releases/download/{tag}/{ASSET}"
+    asset = next((a for a in data["assets"] if a["name"] in ASSETS), None)
+    if asset is None:
+        raise RuntimeError("Release asset missing")
+    name = asset["name"]
+    url = f"https://github.com/MRDonnii/kerfbound/releases/download/{tag}/{name}"
     digest = asset.get("digest") or ""
     if asset["browser_download_url"] != url or not re.fullmatch(r"sha256:[a-f0-9]{64}", digest):
         raise RuntimeError("Release asset or digest missing")

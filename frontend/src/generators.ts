@@ -20,6 +20,85 @@ export interface MaterialTestParams {
   originY: number;
 }
 
+export interface FocusRampParams {
+  lines: number;
+  lengthMm: number;
+  spacingMm: number;
+  speed: number;
+  power: number;
+  originX: number;
+  originY: number;
+}
+
+export function generateFocusRampGcode(
+  p: FocusRampParams,
+  options: LaserJobOptions
+): string {
+  const fmt = (n: number) => n.toFixed(3);
+  const toM = (x: number, y: number) => ({
+    x: p.originX + x,
+    y: options.bedHeight - (p.originY + y),
+  });
+  const count = Math.max(3, Math.round(p.lines));
+  const mid = Math.floor(count / 2);
+  const sVal = Math.max(1, Math.round((Math.min(100, Math.max(1, p.power)) / 100) * options.maxS));
+  const speed = Math.max(50, Math.round(p.speed));
+  const laserCmd = options.useM4 ? 'M4' : 'M3';
+
+  const lines: string[] = [
+    '; Kerfbound Focus Ramp Test',
+    `; ${count} parallel lines | length ${p.lengthMm}mm | spacing ${p.spacingMm}mm | ${speed} mm/min | ${p.power}% (S${sVal})`,
+    'G21',
+    'G90',
+    'M5 S0',
+  ];
+
+  for (let i = 0; i < count; i++) {
+    const x = i * p.spacingMm;
+    const isCenter = i === mid;
+    const extra = isCenter ? 10 : 0;
+    const y0 = isCenter ? -5 : 0;
+    const y1 = p.lengthMm + (isCenter ? 5 : 0);
+    const a = toM(x, y0);
+    const b = toM(x, y1);
+    lines.push(`; Line ${i + 1}/${count}${isCenter ? ' (CENTER REF +' + extra + 'mm)' : ''}`);
+    lines.push(`G0 X${fmt(a.x)} Y${fmt(a.y)}`);
+    lines.push(`${laserCmd} S${sVal}`);
+    lines.push(`G1 X${fmt(b.x)} Y${fmt(b.y)} F${speed}`);
+    lines.push('M5 S0');
+  }
+
+  lines.push('G0 X0 Y0');
+  return lines.join('\n');
+}
+
+export function generateFocusRampShapes(
+  p: FocusRampParams,
+  layerId: number
+): CadShape[] {
+  const count = Math.max(3, Math.round(p.lines));
+  const mid = Math.floor(count / 2);
+  const gid = uid();
+  const shapes: CadShape[] = [];
+  for (let i = 0; i < count; i++) {
+    const x = p.originX + i * p.spacingMm;
+    const isCenter = i === mid;
+    shapes.push({
+      id: uid(),
+      name: isCenter ? `Fokus-ref #${i + 1} (midte)` : `Fokus-linje #${i + 1}`,
+      kind: 'line',
+      layerId,
+      groupId: gid,
+      rotation: 0,
+      x1: x,
+      y1: p.originY + (isCenter ? -5 : 0),
+      x2: x,
+      y2: p.originY + p.lengthMm + (isCenter ? 5 : 0),
+    });
+  }
+  return shapes;
+}
+
 export function generateMaterialTestGcode(
   p: MaterialTestParams,
   options: LaserJobOptions

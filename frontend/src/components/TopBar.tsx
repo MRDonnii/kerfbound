@@ -10,6 +10,7 @@ import {
   ImagePlus,
   Network,
   Play,
+  RefreshCw,
   Save,
   Scissors,
   Settings,
@@ -34,6 +35,7 @@ interface Props {
   onOpenPreview: () => void;
   cameraOverlay: boolean;
   onToggleCameraOverlay: () => void;
+  onRefreshCameraSnapshot: () => void;
   laser: LaserView | null;
   vinyl: SystemStatus | null;
   network: NetworkInfo | null;
@@ -60,6 +62,7 @@ export const TopBar: React.FC<Props> = ({
   onOpenPreview,
   cameraOverlay,
   onToggleCameraOverlay,
+  onRefreshCameraSnapshot,
   laser,
   vinyl,
   network,
@@ -187,10 +190,19 @@ export const TopBar: React.FC<Props> = ({
             <button
               className={`btn ${cameraOverlay ? 'btn-active' : ''}`}
               onClick={onToggleCameraOverlay}
-              title="Vis live kamera-overlay på arbejdsfladen"
+              title="Vis kamera-baggrund på arbejdsfladen"
             >
               <Camera size={14} /> Kamera
             </button>
+            {cameraOverlay && (
+              <button
+                className="btn btn-icon"
+                onClick={onRefreshCameraSnapshot}
+                title="Opdatér baggrund (tag frisk frosset snapshot)"
+              >
+                <RefreshCw size={14} />
+              </button>
+            )}
             <button className="btn" onClick={onExportGcode} title="Download GRBL G-code">
               <Download size={14} /> G-code
             </button>

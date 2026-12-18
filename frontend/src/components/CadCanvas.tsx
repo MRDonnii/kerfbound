@@ -30,6 +30,8 @@ interface Props {
   activeLayerId: number;
   snapGrid: boolean;
   cameraOverlay: boolean;
+  cameraSnapshotNonce: number;
+  cameraLiveRefresh: boolean;
   cameraCalibration: CameraCalibration;
   laser: LaserView | null;
   laserOptions: LaserJobOptions;
@@ -55,6 +57,8 @@ export const CadCanvas: React.FC<Props> = ({
   activeLayerId,
   snapGrid,
   cameraOverlay,
+  cameraSnapshotNonce,
+  cameraLiveRefresh,
   cameraCalibration,
   laser,
   laserOptions,
@@ -160,27 +164,35 @@ export const CadCanvas: React.FC<Props> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [activeTool, penPoints, selectedNode, shapes, activeLayerId, onAddShape, onCommitShapes, onFinishTool]);
 
-  // Camera overlay refresh
+  // Camera overlay: frozen snapshot by default (LightBurn "Update Overlay"), optional live 2.5s refresh
   useEffect(() => {
     if (!cameraOverlay || mode !== 'laser') {
       camImgRef.current = null;
       return;
     }
     let alive = true;
-    const loadFrame = () => {
+    const loadFrame = (ts: number) => {
       const img = new Image();
       img.onload = () => {
-        if (alive) camImgRef.current = img;
+        if (alive) {
+          camImgRef.current = img;
+          setImgRedrawNonce((n) => n + 1);
+        }
       };
-      img.src = `/api/laser/camera?ts=${Date.now()}`;
+      img.src = `/api/laser/camera?ts=${ts}`;
     };
-    loadFrame();
-    const timer = window.setInterval(loadFrame, 2500);
+    loadFrame(cameraSnapshotNonce || Date.now());
+    if (!cameraLiveRefresh) {
+      return () => {
+        alive = false;
+      };
+    }
+    const timer = window.setInterval(() => loadFrame(Date.now()), 2500);
     return () => {
       alive = false;
       window.clearInterval(timer);
     };
-  }, [cameraOverlay, mode]);
+  }, [cameraOverlay, mode, cameraSnapshotNonce, cameraLiveRefresh]);
 
   // Fit workspace in viewport
   const fitWorkspace = () => {
