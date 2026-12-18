@@ -11,32 +11,104 @@ interface Props {
   vinylConfig: VinylConfig;
   laser: LaserView | null;
   onApplyLayerPreset?: (patch: Partial<LayerConfig>) => void;
+  onApplyMultipleLayers?: (presets: Partial<LayerConfig>[]) => void;
+  onApplyVinylPreset?: (patch: Partial<VinylConfig>) => void;
   onInsertText?: (text: string) => void;
   onInsertSvg?: (svg: string, label: string) => void;
   onOpenAiSettings: () => void;
 }
 
-function parseLayerSuggestion(text: string): Partial<LayerConfig> | null {
-  const m = text.match(/```json\s*([\s\S]*?)```/i) || text.match(/\{[^{}]*"speed"\s*:\s*\d+[^{}]*\}/i);
-  const raw = m ? (m[1] ?? m[0]) : null;
-  if (!raw) return null;
-  try {
-    const obj = JSON.parse(raw);
-    const speed = Number(obj.speed);
-    const power = Number(obj.power);
-    if (!Number.isFinite(speed) || !Number.isFinite(power)) return null;
-    const mode = obj.mode === 'fill' || obj.mode === 'line' || obj.mode === 'offset_fill' ? obj.mode : 'line';
-    return {
-      mode,
-      speed: Math.max(50, Math.min(20000, Math.round(speed))),
-      power: Math.max(1, Math.min(100, Math.round(power))),
-      passes: Math.max(1, Math.min(20, Math.round(Number(obj.passes) || 1))),
-      airAssist: typeof obj.airAssist === 'boolean' ? obj.airAssist : true,
-      name: typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : undefined,
-    };
-  } catch {
-    return null;
+function normalizeLaserObj(obj: Record<string, unknown>): Partial<LayerConfig> | null {
+  const speed = Number(obj.speed);
+  const power = Number(obj.power);
+  if (!Number.isFinite(speed) || !Number.isFinite(power)) return null;
+  const modeVal = obj.mode === 'fill' || obj.mode === 'line' || obj.mode === 'offset-fill' ? obj.mode : 'line';
+  return {
+    mode: modeVal,
+    speed: Math.max(50, Math.min(20000, Math.round(speed))),
+    power: Math.max(1, Math.min(100, Math.round(power))),
+    passes: Math.max(1, Math.min(20, Math.round(Number(obj.passes) || 1))),
+    airAssist: typeof obj.airAssist === 'boolean' ? obj.airAssist : modeVal === 'line',
+    tabsEnabled: typeof obj.tabsEnabled === 'boolean' ? obj.tabsEnabled : undefined,
+    name: typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : undefined,
+  };
+}
+
+function parseLaserSuggestions(text: string): Partial<LayerConfig>[] {
+  const jsonBlocks = text.match(/```json\s*([\s\S]*?)```/gi) || [];
+  for (const block of jsonBlocks) {
+    const inner = block.replace(/```json\s*/i, '').replace(/```$/, '').trim();
+    try {
+      const parsed = JSON.parse(inner);
+      if (parsed && Array.isArray(parsed.layers)) {
+        const list = parsed.layers
+          .map((item: unknown) => (item && typeof item === 'object' ? normalizeLaserObj(item as Record<string, unknown>) : null))
+          .filter((x: Partial<LayerConfig> | null): x is Partial<LayerConfig> => x !== null);
+        if (list.length > 0) return list;
+      }
+      if (parsed && typeof parsed === 'object') {
+        const single = normalizeLaserObj(parsed as Record<string, unknown>);
+        if (single) return [single];
+      }
+    } catch { /* fall through to regex */ }
   }
+
+  // Fallback: inline JSON object
+  const inline = text.match(/\{[^{}]*"speed"\s*:\s*\d+[^{}]*\}/i);
+  if (inline) {
+    try {
+      const single = normalizeLaserObj(JSON.parse(inline[0]));
+      if (single) return [single];
+    } catch { /* fall through */ }
+  }
+
+  // Fallback: Danish prose ("1200 mm/min" + "45%" / "45 %")
+  const speedM = text.match(/(\d{2,5})\s*mm\/min/i);
+  const powerM = text.match(/(\d{1,3})\s*%/);
+  if (speedM && powerM) {
+    const speed = Math.max(50, Math.min(20000, Number(speedM[1])));
+    const power = Math.max(1, Math.min(100, Number(powerM[1])));
+    const passesM = text.match(/(\d{1,2})\s*(?:pass|passes|gennemløb|gange)/i);
+    const isFill = /graver|fill/i.test(text) && !/skær\s+(?:igennem|omrids)/i.test(text);
+    const airAssist = !/air\s*assist\s*:\s*(?:fra|nej|off|false)/i.test(text);
+    return [{
+      mode: isFill ? 'fill' : 'line',
+      speed,
+      power,
+      passes: passesM ? Math.max(1, Math.min(20, Number(passesM[1]))) : 1,
+      airAssist,
+    }];
+  }
+  return [];
+}
+
+function parseVinylSuggestion(text: string): Partial<VinylConfig> | null {
+  const jsonBlocks = text.match(/```json\s*([\s\S]*?)```/gi) || [];
+  for (const block of jsonBlocks) {
+    const inner = block.replace(/```json\s*/i, '').replace(/```$/, '').trim();
+    try {
+      const obj = JSON.parse(inner);
+      if (obj && typeof obj === 'object') {
+        const patch: Partial<VinylConfig> = {};
+        if (typeof obj.mirrorX === 'boolean') patch.mirrorX = obj.mirrorX;
+        if (Number.isFinite(Number(obj.overcut))) patch.overcut = Math.max(0, Math.min(5, Number(obj.overcut)));
+        if (Number.isFinite(Number(obj.bladeOffset))) patch.bladeOffset = Math.max(0, Math.min(2, Number(obj.bladeOffset)));
+        if (Number.isFinite(Number(obj.weed))) patch.weed = Math.max(0, Math.min(50, Number(obj.weed)));
+        if (Object.keys(patch).length > 0) return patch;
+      }
+    } catch { /* fall through */ }
+  }
+  const patch: Partial<VinylConfig> = {};
+  const oc = text.match(/overcut[:\s]*(\d+(?:[.,]\d+)?)\s*mm/i);
+  if (oc) patch.overcut = Math.max(0, Math.min(5, Number(oc[1].replace(',', '.'))));
+  const bo = text.match(/(?:blade\s*)?offset[:\s]*(\d+(?:[.,]\d+)?)\s*mm/i);
+  if (bo) patch.bladeOffset = Math.max(0, Math.min(2, Number(bo[1].replace(',', '.'))));
+  if (/spejlvend\w*\s*(?::|=)?\s*(?:til|ja|true)/i.test(text) || /husk.*spejlvend/i.test(text)) {
+    patch.mirrorX = true;
+  } else if (/spejlvend\w*\s*(?::|=)?\s*(?:fra|nej|false)/i.test(text)) {
+    patch.mirrorX = false;
+  }
+  return Object.keys(patch).length > 0 ? patch : null;
 }
 
 interface ChatMsg {
@@ -62,6 +134,8 @@ export const AiPanel: React.FC<Props> = ({
   vinylConfig,
   laser,
   onApplyLayerPreset,
+  onApplyMultipleLayers,
+  onApplyVinylPreset,
   onInsertText,
   onInsertSvg,
   onOpenAiSettings,
@@ -400,17 +474,37 @@ export const AiPanel: React.FC<Props> = ({
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4, gap: 6, flexWrap: 'wrap' }}>
                 <span style={{ fontSize: 9.5, opacity: 0.55 }}>{m.meta ?? ''}</span>
                 <div style={{ display: 'flex', gap: 4 }}>
-                  {m.role === 'assistant' && mode === 'laser' && onApplyLayerPreset && (() => {
-                    const parsed = parseLayerSuggestion(m.text);
-                    if (!parsed) return null;
+                  {m.role === 'assistant' && mode === 'laser' && (onApplyMultipleLayers || onApplyLayerPreset) && (() => {
+                    const suggestions = parseLaserSuggestions(m.text);
+                    if (suggestions.length === 0) return null;
                     return (
                       <button
                         type="button"
                         className="btn btn-primary"
-                        style={{ fontSize: 9.5, padding: '2px 6px' }}
-                        onClick={() => onApplyLayerPreset(parsed)}
+                        style={{ fontSize: 10, padding: '3px 8px', fontWeight: 600 }}
+                        onClick={() => {
+                          if (suggestions.length > 1 && onApplyMultipleLayers) {
+                            onApplyMultipleLayers(suggestions);
+                          } else if (onApplyLayerPreset) {
+                            onApplyLayerPreset(suggestions[0]);
+                          }
+                        }}
                       >
-                        Anvend på aktivt lag
+                        ✓ Brug forslag{suggestions.length > 1 ? ` (${suggestions.length} lag)` : ''}
+                      </button>
+                    );
+                  })()}
+                  {m.role === 'assistant' && mode === 'vinyl' && onApplyVinylPreset && (() => {
+                    const patch = parseVinylSuggestion(m.text);
+                    if (!patch) return null;
+                    return (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        style={{ fontSize: 10, padding: '3px 8px', fontWeight: 600 }}
+                        onClick={() => onApplyVinylPreset(patch)}
+                      >
+                        ✓ Brug forslag
                       </button>
                     );
                   })()}

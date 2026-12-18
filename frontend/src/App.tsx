@@ -1680,13 +1680,35 @@ export const App: React.FC = () => {
                     laserOptions={laserOptions}
                     vinylConfig={vinylConfig}
                     laser={laser}
+                    onApplyVinylPreset={(patch) => {
+                      setVinylConfig((prev) => ({ ...prev, ...patch }));
+                      setRightTab('layers');
+                      notify('Brugte AI-forslag i Vinyl-opsætningen!');
+                    }}
                     onApplyLayerPreset={(patch) => {
                       setLayers((prev) => ({
                         ...prev,
                         [activeLayerId]: { ...prev[activeLayerId], ...patch },
                       }));
                       setRightTab('layers');
-                      notify(`Anvendte AI-forslag på lag C${String(activeLayerId).padStart(2, '0')} (${patch.speed} mm/min · ${patch.power}%)`);
+                      notify(`Brugte AI-forslag på lag C${String(activeLayerId).padStart(2, '0')} (${patch.speed} mm/min · ${patch.power}%)`);
+                    }}
+                    onApplyMultipleLayers={(presets) => {
+                      setLayers((prev) => {
+                        const next = { ...prev };
+                        presets.forEach((p, idx) => {
+                          const targetId = Math.min(29, activeLayerId + idx);
+                          next[targetId] = { ...next[targetId], ...p };
+                        });
+                        return next;
+                      });
+                      setPinnedLayerIds((prev) => {
+                        const next = new Set(prev);
+                        presets.forEach((_, idx) => next.add(Math.min(29, activeLayerId + idx)));
+                        return Array.from(next);
+                      });
+                      setRightTab('layers');
+                      notify(`Brugte AI-forslag på ${presets.length} lag!`);
                     }}
                     onInsertText={(txt) => {
                       const cx = Math.round(laserOptions.bedWidth / 2);
@@ -1742,6 +1764,11 @@ export const App: React.FC = () => {
                     laserOptions={laserOptions}
                     vinylConfig={vinylConfig}
                     laser={laser}
+                    onApplyVinylPreset={(patch) => {
+                      setVinylConfig((prev) => ({ ...prev, ...patch }));
+                      setRightTab('layers');
+                      notify('Brugte AI-forslag i Vinyl-opsætningen!');
+                    }}
                     onInsertText={(txt) => {
                       const s: CadShape = {
                         id: uid(),

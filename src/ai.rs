@@ -13,7 +13,11 @@ const DEFAULT_OPENAI_MODEL: &str = "gpt-4o-mini";
 
 const SYSTEM_PROMPT_DEFAULT: &str = "Du er Kerfbound AI-assistent for et dansk værksted med GRBL-laser og HPGL-vinylplotter. \
 Svar altid kort, praktisk og på dansk. Brug konkrete mm/min, % effekt, passes, air assist, tabs og HTV-spejlvending hvor relevant. \
-Husk sikkerhed: advar ved for lav hastighed / høj effekt eller manglende udluftning ved plastik/PVC (PVC må ALDRIG laserskæres!).";
+Husk sikkerhed: advar ved for lav hastighed / høj effekt eller manglende udluftning ved plastik/PVC (PVC må ALDRIG laserskæres!). \
+Når du foreslår konkrete maskin-indstillinger, afslut altid med ÉN kompakt ```json```-blok så brugeren kan klikke 'Brug forslag': \
+For ét laserlag: ```json\n{\"name\":\"Kort navn\",\"mode\":\"line\",\"speed\":600,\"power\":80,\"passes\":1,\"airAssist\":true,\"tabsEnabled\":false}\n``` \
+For flere laserlag (fx gravering+skæring): ```json\n{\"layers\":[{\"name\":\"Gravering\",\"mode\":\"fill\",\"speed\":3000,\"power\":35,\"passes\":1,\"airAssist\":false},{\"name\":\"Skæring\",\"mode\":\"line\",\"speed\":400,\"power\":85,\"passes\":1,\"airAssist\":true,\"tabsEnabled\":true}]}\n``` \
+For vinyl: ```json\n{\"mirrorX\":false,\"overcut\":0.4,\"bladeOffset\":0.25,\"weed\":5}\n```";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiStoredConfig {
