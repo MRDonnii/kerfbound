@@ -57,6 +57,7 @@ import { GeneratorsModal } from './components/GeneratorsModal';
 import { ImageTraceModal } from './components/ImageTraceModal';
 import { HelpModal } from './components/HelpModal';
 import { SettingsModal } from './components/SettingsModal';
+import { CanvasContextMenu, ContextMenuState } from './components/CanvasContextMenu';
 
 type RightTab = 'layers' | 'laser' | 'library' | 'camera' | 'console';
 
@@ -140,6 +141,7 @@ export const App: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [generatorsOpen, setGeneratorsOpen] = useState(false);
   const [traceTarget, setTraceTarget] = useState<ImageShape | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [helpState, setHelpState] = useState<{ open: boolean; topicId: string | null }>({
     open: false,
     topicId: null,
@@ -269,6 +271,11 @@ export const App: React.FC = () => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
         e.preventDefault();
         handleDuplicate();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        setSelectedIds(shapes.map((s) => s.id));
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g') {
@@ -504,6 +511,88 @@ export const App: React.FC = () => {
     if (selectedIds.length === 0) return;
     commitShapes(shapes.map((s) => (selectedIds.includes(s.id) ? { ...s, groupId: undefined } : s)));
     notify('Opløste gruppe');
+  };
+
+  const handleQuickMode = (preset: 'cut' | 'engrave' | 'fine' | 'outline') => {
+    if (selectedIds.length === 0) return;
+    const targetId = preset === 'cut' ? 0 : preset === 'engrave' ? 1 : preset === 'outline' ? 2 : 3;
+    const patch: Partial<LayerConfig> =
+      preset === 'cut'
+        ? { name: 'Gennemskæring', mode: 'line', speed: 320, power: 90, airAssist: true }
+        : preset === 'engrave'
+        ? { name: 'Gravering', mode: 'fill', speed: 3000, power: 40, lineInterval: 0.15, airAssist: false }
+        : preset === 'outline'
+        ? { name: 'Omrids / Markering', mode: 'line', speed: 1500, power: 28, airAssist: false }
+        : { name: 'Fin gravering', mode: 'fill', speed: 4000, power: 22, lineInterval: 0.10, airAssist: false };
+
+    setLayers((prev) => ({ ...prev, [targetId]: { ...prev[targetId], ...patch } }));
+    setPinnedLayerIds((prev) => (prev.includes(targetId) ? prev : [...prev, targetId]));
+    setActiveLayerId(targetId);
+    commitShapes(shapes.map((s) => (selectedIds.includes(s.id) ? { ...s, layerId: targetId } : s)));
+    notify(`Satte ${selectedIds.length} objekt(er) til ${patch.name} (${layers[targetId].code})`);
+  };
+
+  const handleCreateCutOutline = (offsetMm: number) => {
+    if (selectedShapes.length === 0) return;
+    const created = selectedShapes.map((s) => ({
+      ...createOffsetShape(s, offsetMm),
+      layerId: 0, // Gennemskæring (C00)
+    }));
+    setPinnedLayerIds((prev) => (prev.includes(0) ? prev : [...prev, 0]));
+    commitShapes([...shapes, ...created]);
+    setSelectedIds(created.map((c) => c.id));
+    notify(`Oprettede udskærings-omrids (+${offsetMm} mm) på lag C00`);
+  };
+
+  const handleQuickAddAt = (kind: 'text' | 'rect' | 'ellipse', mm: { x: number; y: number }) => {
+    if (kind === 'text') {
+      const txt = window.prompt('Indtast tekst:', 'Kerfbound');
+      if (!txt || !txt.trim()) return;
+      const s: CadShape = {
+        id: uid(),
+        name: `Tekst "${txt.trim()}"`,
+        kind: 'text',
+        layerId: activeLayerId,
+        rotation: 0,
+        x: mm.x,
+        y: mm.y,
+        text: txt.trim(),
+        fontSize: 22,
+        fontFamily: 'sans-serif',
+        letterSpacing: 0,
+      };
+      commitShapes([...shapes, s]);
+      setSelectedIds([s.id]);
+    } else if (kind === 'rect') {
+      const s: CadShape = {
+        id: uid(),
+        name: 'Rektangel',
+        kind: 'rect',
+        layerId: activeLayerId,
+        rotation: 0,
+        x: mm.x - 30,
+        y: mm.y - 20,
+        width: 60,
+        height: 40,
+        cornerRadius: 4,
+      };
+      commitShapes([...shapes, s]);
+      setSelectedIds([s.id]);
+    } else {
+      const s: CadShape = {
+        id: uid(),
+        name: 'Cirkel',
+        kind: 'ellipse',
+        layerId: activeLayerId,
+        rotation: 0,
+        cx: mm.x,
+        cy: mm.y,
+        rx: 25,
+        ry: 25,
+      };
+      commitShapes([...shapes, s]);
+      setSelectedIds([s.id]);
+    }
   };
 
   const handleConvertToPath = () => {
@@ -792,6 +881,7 @@ export const App: React.FC = () => {
             onCommitShapes={commitShapes}
             onPreviewShapes={setShapes}
             onFinishTool={() => setActiveTool('select')}
+            onContextMenu={(screenX, screenY, mm) => setContextMenu({ screenX, screenY, mm })}
           />
 
           <LayerPalette
@@ -1116,6 +1206,52 @@ export const App: React.FC = () => {
           onRefresh={refreshHardware}
           onOpenHelp={openHelp}
           onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {contextMenu && (
+        <CanvasContextMenu
+          menu={contextMenu}
+          mode={mode}
+          selectedShapes={selectedShapes}
+          layers={layers}
+          onClose={() => setContextMenu(null)}
+          onQuickMode={handleQuickMode}
+          onCreateCutOutline={handleCreateCutOutline}
+          onCustomOffset={handleOffset}
+          onConvertToPath={handleConvertToPath}
+          onTraceImage={(img) => setTraceTarget(img)}
+          onToggleImageInvert={(img) =>
+            commitShapes(
+              shapes.map((s) =>
+                s.id === img.id && s.kind === 'image' ? { ...s, invert: !s.invert } : s
+              )
+            )
+          }
+          onDuplicate={handleDuplicate}
+          onMirror={handleMirror}
+          onRotate90={() =>
+            commitShapes(
+              shapes.map((s) =>
+                selectedIds.includes(s.id) ? { ...s, rotation: (s.rotation + 90) % 360 } : s
+              )
+            )
+          }
+          onCenterOnBed={() => {
+            handleAlign('cx');
+            handleAlign('cy');
+          }}
+          onGroup={handleGroup}
+          onUngroup={handleUngroup}
+          onWeld={handleWeld}
+          onAssignLayer={handleSelectLayerPalette}
+          onDelete={() => {
+            commitShapes(shapes.filter((s) => !selectedIds.includes(s.id)));
+            setSelectedIds([]);
+          }}
+          onQuickAddAt={handleQuickAddAt}
+          onSelectAll={() => setSelectedIds(shapes.map((s) => s.id))}
+          onZoomFit={() => setZoomFitNonce((n) => n + 1)}
         />
       )}
 

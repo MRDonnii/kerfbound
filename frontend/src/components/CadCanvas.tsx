@@ -40,6 +40,7 @@ interface Props {
   onCommitShapes: (next: CadShape[]) => void;
   onPreviewShapes: (next: CadShape[]) => void;
   onFinishTool: () => void;
+  onContextMenu: (screenX: number, screenY: number, mm: Point) => void;
 }
 
 const RULER = 24;
@@ -63,6 +64,7 @@ export const CadCanvas: React.FC<Props> = ({
   onCommitShapes,
   onPreviewShapes,
   onFinishTool,
+  onContextMenu,
 }) => {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -829,6 +831,21 @@ export const CadCanvas: React.FC<Props> = ({
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          const rect = canvasRef.current!.getBoundingClientRect();
+          const sx = e.clientX - rect.left;
+          const sy = e.clientY - rect.top;
+          const rawMm = screenToMm(sx, sy);
+          const hit = hitTestShape(rawMm);
+          if (hit && !selectedIds.includes(hit.id)) {
+            const groupMembers = hit.groupId
+              ? shapes.filter((s) => s.groupId === hit.groupId).map((s) => s.id)
+              : [hit.id];
+            onSelectIds(groupMembers);
+          }
+          onContextMenu(e.clientX, e.clientY, rawMm);
+        }}
       />
       <div className="canvas-hud">
         <span>X: {cursorMm.x.toFixed(1)} mm</span>
