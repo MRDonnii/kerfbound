@@ -28,6 +28,7 @@ import {
   LayerConfig,
   MachineMode,
   MaterialPreset,
+  NetworkInfo,
   SystemStatus,
   ToolId,
   ToolsStatus,
@@ -43,6 +44,7 @@ import { LaserControlPanel } from './components/LaserControlPanel';
 import { ConsoleEntry, ConsolePanel } from './components/ConsolePanel';
 import { VinylPanel } from './components/VinylPanel';
 import { PreviewModal } from './components/PreviewModal';
+import { NetworkModal } from './components/NetworkModal';
 
 type RightTab = 'layers' | 'laser' | 'console';
 
@@ -99,6 +101,8 @@ export const App: React.FC = () => {
   const [laser, setLaser] = useState<LaserView | null>(null);
   const [vinylStatus, setVinylStatus] = useState<SystemStatus | null>(null);
   const [tools, setTools] = useState<ToolsStatus | null>(null);
+  const [network, setNetwork] = useState<NetworkInfo | null>(null);
+  const [networkOpen, setNetworkOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [consoleLog, setConsoleLog] = useState<ConsoleEntry[]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -169,6 +173,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     api.getVersion().then((v) => setVersion(v.version)).catch(() => {});
+    api.getNetwork().then(setNetwork).catch(() => {});
     api.getMaterials().then((m) => {
       if (Array.isArray(m) && m.length > 0) setMaterials(m);
     }).catch(() => {});
@@ -499,6 +504,8 @@ export const App: React.FC = () => {
         onToggleCameraOverlay={() => setCameraOverlay((v) => !v)}
         laser={laser}
         vinyl={vinylStatus}
+        network={network}
+        onOpenNetwork={() => setNetworkOpen(true)}
         version={version}
       />
 
@@ -715,6 +722,16 @@ export const App: React.FC = () => {
           onClose={() => setPreviewOpen(false)}
           onDownload={handleExportGcode}
           onRunOnLaser={handleRunLaserJob}
+        />
+      )}
+
+      {networkOpen && (
+        <NetworkModal
+          initial={network}
+          onClose={() => setNetworkOpen(false)}
+          onRefresh={() => {
+            api.getNetwork().then(setNetwork).catch(() => {});
+          }}
         />
       )}
 

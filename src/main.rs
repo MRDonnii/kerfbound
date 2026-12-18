@@ -1,6 +1,7 @@
 mod design;
 mod laser;
 mod laser_export;
+mod network;
 mod peripherals;
 mod plan;
 mod serial;
@@ -193,6 +194,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/api/update", get(update_check).post(update_start))
         .route("/api/serial-ports", get(list_serial_ports))
+        .route("/api/network", get(get_network).post(set_network))
         .route("/api/materials", get(get_materials).post(save_materials))
         .route("/api/laser", get(laser_cached))
         .route("/api/laser/status", get(laser_status))
@@ -321,6 +323,7 @@ async fn update_start(State(app): State<App>) -> Result<StatusCode, ApiError> {
     }
 }
 
+#[allow(dead_code)]
 fn asset(kind: &'static str, text: &'static str) -> impl IntoResponse {
     (
         [
@@ -332,17 +335,26 @@ fn asset(kind: &'static str, text: &'static str) -> impl IntoResponse {
     )
 }
 
+fn is_allowed_host(host: &str, configured: &[String]) -> bool {
+    if configured.iter().any(|allowed| host.eq_ignore_ascii_case(allowed)) {
+        return true;
+    }
+    let bare = host.split(':').next().unwrap_or(host).to_ascii_lowercase();
+    if bare == "localhost" || bare == "127.0.0.1" || bare.ends_with(".local") {
+        return true;
+    }
+    if let Ok(ip) = bare.parse::<std::net::Ipv4Addr>() {
+        return ip.is_private() || ip.is_loopback() || ip.is_link_local();
+    }
+    false
+}
+
 async fn same_origin(State(app): State<App>, req: Request, next: Next) -> Response {
     let host = req
         .headers()
         .get("host")
         .and_then(|host| host.to_str().ok());
-    if !host.is_some_and(|host| {
-        app.0
-            .hostnames
-            .iter()
-            .any(|allowed| host.eq_ignore_ascii_case(allowed))
-    }) {
+    if !host.is_some_and(|host| is_allowed_host(host, &app.0.hostnames)) {
         return error(
             StatusCode::FORBIDDEN,
             "Åbn Kerfbound på Pi’ens lokale adresse.",
@@ -1510,4 +1522,69 @@ async fn list_serial_ports() -> Json<Vec<SerialPortInfo>> {
     }
     ports.sort_by(|a, b| a.path.cmp(&b.path));
     Json(ports)
+}
+
+async fn get_network() -> Json<network::NetworkInfo> {
+    tokio::task::spawn_blocking(network::read_network)
+        .await
+        .map(Json)
+        .unwrap_or_else(|_| {
+            Json(network::NetworkInfo {
+                available: false,
+                can_modify: false,
+                connection: String::new(),
+                device: String::new(),
+                method: "auto".to_string(),
+                ip: String::new(),
+                prefix: 24,
+                gateway: String::new(),
+                dns: Vec::new(),
+                hostname: "megacut".to_string(),
+            })
+        })
+}
+
+#[derive(Serialize)]
+struct NetworkApplyResp {
+    ok: bool,
+    method: String,
+    target_url: Option<String>,
+    fallback_url: String,
+}
+
+async fn set_network(
+    Json(req): Json<network::NetworkUpdate>,
+) -> Result<Json<NetworkApplyResp>, ApiError> {
+    let connection = tokio::task::spawn_blocking({
+        let req_clone = req.clone();
+        move || network::validate_update(&req_clone)
+    })
+    .await
+    .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "Netværksvalidering fejlede."))?
+    .map_err(|msg| error(StatusCode::BAD_REQUEST, msg))?;
+
+    let hostname = std::fs::read_to_string("/etc/hostname")
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_else(|_| "megacut".to_string());
+    let fallback_url = format!("http://{hostname}.local:8080/");
+    let target_url = if req.method == "manual" {
+        Some(format!("http://{}:8080/", req.ip.trim()))
+    } else {
+        None
+    };
+
+    let req_apply = req.clone();
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(450));
+        if let Err(err) = network::apply_update(&connection, &req_apply) {
+            eprintln!("Netværksændring fejlede: {err}");
+        }
+    });
+
+    Ok(Json(NetworkApplyResp {
+        ok: true,
+        method: req.method,
+        target_url,
+        fallback_url,
+    }))
 }

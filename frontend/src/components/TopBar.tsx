@@ -5,12 +5,13 @@ import {
   FilePlus,
   Flame,
   FolderOpen,
+  Network,
   Play,
   Save,
   Scissors,
   Upload,
 } from 'lucide-react';
-import { LaserView, MachineMode, SystemStatus } from '../types';
+import { LaserView, MachineMode, NetworkInfo, SystemStatus } from '../types';
 
 interface Props {
   mode: MachineMode;
@@ -26,6 +27,8 @@ interface Props {
   onToggleCameraOverlay: () => void;
   laser: LaserView | null;
   vinyl: SystemStatus | null;
+  network: NetworkInfo | null;
+  onOpenNetwork: () => void;
   version: string;
 }
 
@@ -43,6 +46,8 @@ export const TopBar: React.FC<Props> = ({
   onToggleCameraOverlay,
   laser,
   vinyl,
+  network,
+  onOpenNetwork,
   version,
 }) => {
   const projectInputRef = useRef<HTMLInputElement>(null);
@@ -145,6 +150,17 @@ export const TopBar: React.FC<Props> = ({
             </button>
           </>
         )}
+
+        <button
+          className="btn"
+          onClick={onOpenNetwork}
+          title="Netværksindstillinger (Fast IP / DHCP)"
+        >
+          <Network size={14} />
+          {network?.ip
+            ? `${network.method === 'manual' ? 'Fast' : 'DHCP'} · ${network.ip}`
+            : 'Netværk'}
+        </button>
 
         <div className="status-pill" title={laser?.port || 'Laser USB'}>
           <span

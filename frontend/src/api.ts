@@ -1,10 +1,11 @@
-import { LaserView, MaterialPreset, SystemStatus, ToolsStatus } from './types';
+import { LaserView, MaterialPreset, NetworkInfo, SystemStatus, ToolsStatus } from './types';
 
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
+      'X-Megacut': '1',
       ...(init?.headers ?? {}),
     },
   });
@@ -27,6 +28,21 @@ export const api = {
   getVersion: () => apiJson<{ version: string }>('/api/version'),
   getStatus: () => apiJson<SystemStatus>('/api/status'),
   getSerialPorts: () => apiJson<{ path: string; target: string | null }[]>('/api/serial-ports'),
+  getNetwork: () => apiJson<NetworkInfo>('/api/network'),
+  setNetwork: (payload: {
+    method: 'auto' | 'manual';
+    ip?: string;
+    prefix?: number;
+    gateway?: string;
+    dns?: string[];
+  }) =>
+    apiJson<{ ok: boolean; method: string; target_url: string | null; fallback_url: string }>(
+      '/api/network',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
 
   // Laser
   getLaser: () => apiJson<LaserView>('/api/laser'),

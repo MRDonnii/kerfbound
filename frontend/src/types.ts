@@ -214,6 +214,19 @@ export interface ToolsStatus {
   camera?: { configured: boolean };
 }
 
+export interface NetworkInfo {
+  available: boolean;
+  can_modify: boolean;
+  connection: string;
+  device: string;
+  method: 'auto' | 'manual' | string;
+  ip: string;
+  prefix: number;
+  gateway: string;
+  dns: string[];
+  hostname: string;
+}
+
 export interface KerfboundProject {
   format: 'kerfbound-v2';
   name: string;
