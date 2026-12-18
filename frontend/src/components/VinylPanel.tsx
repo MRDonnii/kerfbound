@@ -1,17 +1,31 @@
-import React from 'react';
-import { FlipHorizontal2, Layers, Play, Scissors, Square, Trash2 } from 'lucide-react';
-import { CadShape, LayerConfig, SystemStatus, VinylConfig } from '../types';
+import React, { useState } from 'react';
+import {
+  Archive,
+  Crosshair,
+  FlipHorizontal2,
+  FolderOpen,
+  LayoutGrid,
+  Play,
+  Scissors,
+  Square,
+  Trash2,
+} from 'lucide-react';
+import { CadShape, ParkedVinylJob, SystemStatus, VinylConfig } from '../types';
 import { getSelectionBounds } from '../geometry';
 import { InfoButton } from './HelpModal';
 
 interface Props {
   config: VinylConfig;
   shapes: CadShape[];
-  layers: Record<number, LayerConfig>;
-  usedLayerIds: Set<number>;
   status: SystemStatus | null;
+  parkedJobs: ParkedVinylJob[];
   busy: boolean;
   onUpdate: (patch: Partial<VinylConfig>) => void;
+  onAutoNest: () => void;
+  onTestCut: () => void;
+  onParkJob: () => void;
+  onLoadParkedJob: (job: ParkedVinylJob) => void;
+  onDeleteParkedJob: (id: string) => void;
   onSendToQueue: () => void;
   onStartJob: (id: string) => void;
   onStopJob: (id: string) => void;
@@ -24,239 +38,373 @@ const FOIL_PRESETS = ['305', '381', '500', '610', '762', '1000', '1220', '1350']
 export const VinylPanel: React.FC<Props> = ({
   config,
   shapes,
-  layers,
-  usedLayerIds,
   status,
+  parkedJobs,
   busy,
   onUpdate,
+  onAutoNest,
+  onTestCut,
+  onParkJob,
+  onLoadParkedJob,
+  onDeleteParkedJob,
   onSendToQueue,
   onStartJob,
   onStopJob,
   onRemoveJob,
   onOpenHelp,
 }) => {
-  const activeShapes = shapes.filter(
-    (s) =>
-      !s.hidden &&
-      s.kind !== 'image' &&
-      (config.layerFilter == null || s.layerId === config.layerFilter)
-  );
+  const [subTab, setSubTab] = useState<'cut' | 'parked'>('cut');
+
+  const activeShapes = shapes.filter((s) => !s.hidden && s.kind !== 'image');
   const b = getSelectionBounds(activeShapes);
-  const totalW = b ? b.width * config.columns + Math.max(0, config.columns - 1) * config.spacing + config.weed * 2 : 0;
+  const totalW = b
+    ? b.width * config.columns + Math.max(0, config.columns - 1) * config.spacing + config.weed * 2
+    : 0;
   const rows = Math.ceil(config.copies / Math.max(1, config.columns));
-  const totalH = b ? b.height * rows + Math.max(0, rows - 1) * config.spacing + config.weed * 2 : 0;
+  const totalH = b
+    ? b.height * rows + Math.max(0, rows - 1) * config.spacing + config.weed * 2
+    : 0;
   const sqm = (totalW * totalH) / 1_000_000;
   const pricePerSqm = config.foilPricePerSqm ?? 65;
 
   return (
     <>
-      <div className="card">
-        <div className="card-title">
-          <span>Folieforbrug (Estimat)</span>
-          <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent)' }}>
-            {activeShapes.length} vektorer
-          </span>
-        </div>
-        <div className="row-between" style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>
-          <span>Mål: <strong>{(totalW / 10).toFixed(1)} × {(totalH / 10).toFixed(1)} cm</strong></span>
-          <span><strong>{sqm.toFixed(3)} m²</strong> (~{(sqm * pricePerSqm).toFixed(1)} kr)</span>
-        </div>
-      </div>
-
-      <div className="card">
-        <div className="card-title">
-          <span className="row">
-            Megacut · Folie &amp; Skæreopsætning
-            <InfoButton topicId="vinyl-studio" onOpenHelp={onOpenHelp} />
-          </span>
-        </div>
-
-        <div className="field">
-          <label className="row"><Layers size={11} /> Skær foliefarve / lag</label>
-          <select
-            value={config.layerFilter === null || config.layerFilter === undefined ? '' : String(config.layerFilter)}
-            onChange={(e) =>
-              onUpdate({ layerFilter: e.target.value === '' ? null : Number(e.target.value) })
-            }
-          >
-            <option value="">Alle synlige lag samlet</option>
-            {Array.from(usedLayerIds)
-              .sort((a, b) => a - b)
-              .map((id) => (
-                <option key={id} value={id}>
-                  Kun {layers[id]?.code} · {layers[id]?.name}
-                </option>
-              ))}
-          </select>
-        </div>
-
-        <div className="form-grid">
-          <div className="field">
-            <label>Foliebredde-forvalg</label>
-            <select
-              value={config.foilPreset}
-              onChange={(e) => {
-                const v = e.target.value;
-                onUpdate({ foilPreset: v, ...(v ? { areaX: Number(v) } : {}) });
-              }}
-            >
-              <option value="">Eget mål</option>
-              {FOIL_PRESETS.map((p) => (
-                <option key={p} value={p}>
-                  {p} mm
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label>Foliebredde (mm)</label>
-            <input
-              type="number"
-              min={10}
-              max={config.machineWidth}
-              value={config.areaX}
-              onChange={(e) => onUpdate({ areaX: Number(e.target.value) || 305, foilPreset: '' })}
-            />
-          </div>
-          <div className="field">
-            <label>Folielængde (mm)</label>
-            <input
-              type="number"
-              min={10}
-              max={10000}
-              value={config.areaY}
-              onChange={(e) => onUpdate({ areaY: Number(e.target.value) || 1000 })}
-            />
-          </div>
-          <div className="field">
-            <label>Kopier / Kolonner</label>
-            <div className="row">
-              <input
-                type="number"
-                min={1}
-                max={100}
-                value={config.copies}
-                onChange={(e) => onUpdate({ copies: Math.max(1, Number(e.target.value) || 1) })}
-              />
-              <input
-                type="number"
-                min={1}
-                max={20}
-                value={config.columns}
-                onChange={(e) => onUpdate({ columns: Math.max(1, Number(e.target.value) || 1) })}
-              />
-            </div>
-          </div>
-          <div className="field">
-            <label>Afpilningsramme (mm)</label>
-            <input
-              type="number"
-              min={0}
-              max={25}
-              step={0.5}
-              value={config.weed}
-              onChange={(e) => onUpdate({ weed: Math.max(0, Number(e.target.value) || 0) })}
-            />
-          </div>
-          <div className="field">
-            <label>Overskæring (mm)</label>
-            <input
-              type="number"
-              min={0}
-              max={2}
-              step={0.05}
-              value={config.overcut}
-              onChange={(e) => onUpdate({ overcut: Math.max(0, Number(e.target.value) || 0) })}
-            />
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 4 }}>
-          <label className="row" style={{ cursor: 'pointer', fontSize: 12 }}>
-            <input
-              type="checkbox"
-              checked={config.mirrorX}
-              onChange={(e) => onUpdate({ mirrorX: e.target.checked })}
-            />
-            <FlipHorizontal2 size={13} /> Spejlvend (til tekstilfolie / HTV)
-          </label>
-          <label className="row" style={{ cursor: 'pointer', fontSize: 12 }}>
-            <input
-              type="checkbox"
-              checked={Boolean(config.weedingLines)}
-              onChange={(e) => onUpdate({ weedingLines: e.target.checked })}
-            />
-            Tilføj vandret afpilningslinje (nemmere afpilning)
-          </label>
-          <label className="row" style={{ cursor: 'pointer', fontSize: 12 }}>
-            <input
-              type="checkbox"
-              checked={config.insideFirst}
-              onChange={(e) => onUpdate({ insideFirst: e.target.checked })}
-            />
-            Skær små indvendige konturer først
-          </label>
-          <label className="row" style={{ cursor: 'pointer', fontSize: 12 }}>
-            <input
-              type="checkbox"
-              checked={config.returnToOrigin}
-              onChange={(e) => onUpdate({ returnToOrigin: e.target.checked })}
-            />
-            Returnér til nulpunkt efter skæring
-          </label>
-        </div>
-
-        <button className="btn btn-primary" disabled={busy || activeShapes.length === 0} onClick={onSendToQueue} style={{ marginTop: 4 }}>
-          <Scissors size={14} /> Læg i skærekø
+      <div className="mode-switch" style={{ width: '100%' }}>
+        <button
+          type="button"
+          style={{ flex: 1, justifyContent: 'center' }}
+          className={`mode-btn ${subTab === 'cut' ? 'active-vinyl' : ''}`}
+          onClick={() => setSubTab('cut')}
+        >
+          <Scissors size={13} /> Opgave &amp; Skærer
+        </button>
+        <button
+          type="button"
+          style={{ flex: 1, justifyContent: 'center' }}
+          className={`mode-btn ${subTab === 'parked' ? 'active-vinyl' : ''}`}
+          onClick={() => setSubTab('parked')}
+        >
+          <Archive size={13} /> Parkering ({parkedJobs.length})
         </button>
       </div>
 
-      <div className="card">
-        <div className="card-title">
-          <span>Jobkø · Megacut</span>
-          <span>{status?.jobs?.length ?? 0} jobs</span>
-        </div>
+      {subTab === 'parked' ? (
+        <div className="card">
+          <div className="card-title">
+            <span className="row">
+              Parkerede vinyl-opgaver (Pi-arkiv)
+              <InfoButton topicId="vinyl-studio" onOpenHelp={onOpenHelp} />
+            </span>
+          </div>
 
-        {!status?.jobs?.length ? (
-          <div style={{ color: 'var(--text-dim)', fontSize: 12 }}>Ingen skærejobs i køen.</div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {status.jobs.map((job) => (
-              <div
-                key={job.id}
-                style={{
-                  background: 'var(--bg-input)',
-                  border: '1px solid var(--border)',
-                  borderRadius: 6,
-                  padding: 8,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 6,
-                }}
-              >
-                <div className="row-between">
-                  <strong style={{ fontSize: 12 }}>{job.name}</strong>
-                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                    {job.stage} ({job.progress}/{job.total})
-                  </span>
+          <button
+            className="btn btn-primary"
+            disabled={activeShapes.length === 0}
+            onClick={onParkJob}
+          >
+            <Archive size={13} /> Parkér nuværende opgave
+          </button>
+
+          {parkedJobs.length === 0 ? (
+            <div style={{ color: 'var(--text-dim)', fontSize: 12, padding: '6px 0' }}>
+              Ingen parkerede opgaver endnu. Gem færdige skilte/klistermærker her for hurtig genkørsel.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {parkedJobs.map((job) => (
+                <div
+                  key={job.id}
+                  style={{
+                    background: 'var(--bg-input)',
+                    border: '1px solid var(--border)',
+                    borderRadius: 6,
+                    padding: 8,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 5,
+                  }}
+                >
+                  <div className="row-between">
+                    <strong style={{ fontSize: 12 }}>{job.name}</strong>
+                    <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+                      {job.shapes.length} obj · {job.config.areaX} mm
+                    </span>
+                  </div>
+                  <div className="row">
+                    <button
+                      className="btn btn-primary"
+                      style={{ flex: 1, padding: '4px 8px', fontSize: 11 }}
+                      onClick={() => {
+                        onLoadParkedJob(job);
+                        setSubTab('cut');
+                      }}
+                    >
+                      <FolderOpen size={12} /> Åbn opgave
+                    </button>
+                    <button
+                      className="btn btn-ghost btn-icon"
+                      onClick={() => onDeleteParkedJob(job.id)}
+                      title="Slet fra parkering"
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
                 </div>
-                {job.note && <div style={{ fontSize: 11, color: '#fca5a5' }}>{job.note}</div>}
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          <div className="card">
+            <div className="card-title">
+              <span>Folieforbrug (Estimat)</span>
+              <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent)' }}>
+                {activeShapes.length} vektorer
+              </span>
+            </div>
+            <div className="row-between" style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>
+              <span>
+                Mål: <strong>{(totalW / 10).toFixed(1)} × {(totalH / 10).toFixed(1)} cm</strong>
+              </span>
+              <span>
+                <strong>{sqm.toFixed(3)} m²</strong> (~{(sqm * pricePerSqm).toFixed(1)} kr)
+              </span>
+            </div>
+            <div className="row">
+              <button
+                className="btn"
+                style={{ flex: 1, fontSize: 11 }}
+                disabled={activeShapes.length === 0}
+                onClick={onAutoNest}
+                title="Pak alle objekter tæt på foliebredden for mindst muligt spild"
+              >
+                <LayoutGrid size={13} /> Pak på rulle
+              </button>
+              <button
+                className="btn"
+                style={{ flex: 1, fontSize: 11 }}
+                disabled={busy}
+                onClick={onTestCut}
+                title="Læg en 15×15 mm testskæring i køen (tjek knivtryk & offset)"
+              >
+                <Crosshair size={13} /> Test Cut
+              </button>
+            </div>
+          </div>
+
+          <div className="card">
+            <div className="card-title">
+              <span className="row">
+                Megacut · Folie &amp; Skæreopsætning
+                <InfoButton topicId="vinyl-studio" onOpenHelp={onOpenHelp} />
+              </span>
+            </div>
+
+            <div className="form-grid">
+              <div className="field">
+                <label>Foliebredde-forvalg</label>
+                <select
+                  value={config.foilPreset}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    onUpdate({ foilPreset: v, ...(v ? { areaX: Number(v) } : {}) });
+                  }}
+                >
+                  <option value="">Eget mål</option>
+                  {FOIL_PRESETS.map((p) => (
+                    <option key={p} value={p}>
+                      {p} mm
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label>Foliebredde (mm)</label>
+                <input
+                  type="number"
+                  min={10}
+                  max={config.machineWidth}
+                  value={config.areaX}
+                  onChange={(e) => onUpdate({ areaX: Number(e.target.value) || 305, foilPreset: '' })}
+                />
+              </div>
+              <div className="field">
+                <label>Folielængde (mm)</label>
+                <input
+                  type="number"
+                  min={10}
+                  max={10000}
+                  value={config.areaY}
+                  onChange={(e) => onUpdate({ areaY: Number(e.target.value) || 1000 })}
+                />
+              </div>
+              <div className="field">
+                <label>Kopier / Kolonner</label>
                 <div className="row">
-                  <button className="btn btn-primary" style={{ flex: 1 }} onClick={() => onStartJob(job.id)}>
-                    <Play size={12} /> Start
-                  </button>
-                  <button className="btn btn-danger" onClick={() => onStopJob(job.id)}>
-                    <Square size={12} />
-                  </button>
-                  <button className="btn btn-ghost" onClick={() => onRemoveJob(job.id)}>
-                    <Trash2 size={12} />
-                  </button>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={config.copies}
+                    onChange={(e) => onUpdate({ copies: Math.max(1, Number(e.target.value) || 1) })}
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={config.columns}
+                    onChange={(e) => onUpdate({ columns: Math.max(1, Number(e.target.value) || 1) })}
+                  />
                 </div>
               </div>
-            ))}
+              <div className="field">
+                <label>Afpilningsramme (mm)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={25}
+                  step={0.5}
+                  value={config.weed}
+                  onChange={(e) => onUpdate({ weed: Math.max(0, Number(e.target.value) || 0) })}
+                />
+              </div>
+              <div className="field">
+                <label>Overcut / Kniv-offset (mm)</label>
+                <div className="row">
+                  <input
+                    type="number"
+                    min={0}
+                    max={2}
+                    step={0.05}
+                    value={config.overcut}
+                    title="Overcut (mm)"
+                    onChange={(e) => onUpdate({ overcut: Math.max(0, Number(e.target.value) || 0) })}
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={config.bladeOffset ?? 0.25}
+                    title="Blade Offset (mm)"
+                    onChange={(e) => onUpdate({ bladeOffset: Math.max(0, Number(e.target.value) || 0) })}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 4 }}>
+              <label className="row" style={{ cursor: 'pointer', fontSize: 12 }}>
+                <input
+                  type="checkbox"
+                  checked={config.mirrorX}
+                  onChange={(e) => onUpdate({ mirrorX: e.target.checked })}
+                />
+                <FlipHorizontal2 size={13} /> Spejlvend (til tekstilfolie / HTV)
+              </label>
+              <label className="row" style={{ cursor: 'pointer', fontSize: 12 }}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(config.weedingLines)}
+                  onChange={(e) => onUpdate({ weedingLines: e.target.checked })}
+                />
+                Vandret Power-Weeding hjælpelinje
+              </label>
+              <label className="row" style={{ cursor: 'pointer', fontSize: 12 }}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(config.weedingVertical)}
+                  onChange={(e) => onUpdate({ weedingVertical: e.target.checked })}
+                />
+                Lodret Power-Weeding hjælpelinje
+              </label>
+              <label className="row" style={{ cursor: 'pointer', fontSize: 12 }}>
+                <input
+                  type="checkbox"
+                  checked={config.insideFirst}
+                  onChange={(e) => onUpdate({ insideFirst: e.target.checked })}
+                />
+                Skær indvendige konturer først
+              </label>
+              <label className="row" style={{ cursor: 'pointer', fontSize: 12 }}>
+                <input
+                  type="checkbox"
+                  checked={config.returnToOrigin}
+                  onChange={(e) => onUpdate({ returnToOrigin: e.target.checked })}
+                />
+                Returnér til nulpunkt efter skæring
+              </label>
+            </div>
+
+            <div className="row" style={{ marginTop: 4 }}>
+              <button
+                className="btn"
+                disabled={activeShapes.length === 0}
+                onClick={onParkJob}
+                title="Parkér opgaven i arkivet på Raspberry Pi’en"
+              >
+                <Archive size={13} /> Parkér
+              </button>
+              <button
+                className="btn btn-primary"
+                style={{ flex: 1 }}
+                disabled={busy || activeShapes.length === 0}
+                onClick={onSendToQueue}
+              >
+                <Scissors size={14} /> Læg i skærekø
+              </button>
+            </div>
           </div>
-        )}
-      </div>
+
+          <div className="card">
+            <div className="card-title">
+              <span>Vinyl Spooler · Jobkø</span>
+              <span>{status?.jobs?.length ?? 0} jobs</span>
+            </div>
+
+            {!status?.jobs?.length ? (
+              <div style={{ color: 'var(--text-dim)', fontSize: 12 }}>Ingen skærejobs i køen.</div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {status.jobs.map((job) => (
+                  <div
+                    key={job.id}
+                    style={{
+                      background: 'var(--bg-input)',
+                      border: '1px solid var(--border)',
+                      borderRadius: 6,
+                      padding: 8,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
+                    }}
+                  >
+                    <div className="row-between">
+                      <strong style={{ fontSize: 12 }}>{job.name}</strong>
+                      <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                        {job.stage} ({job.progress}/{job.total})
+                      </span>
+                    </div>
+                    {job.note && <div style={{ fontSize: 11, color: '#fca5a5' }}>{job.note}</div>}
+                    <div className="row">
+                      <button className="btn btn-primary" style={{ flex: 1 }} onClick={() => onStartJob(job.id)}>
+                        <Play size={12} /> Start
+                      </button>
+                      <button className="btn btn-danger" onClick={() => onStopJob(job.id)}>
+                        <Square size={12} />
+                      </button>
+                      <button className="btn btn-ghost" onClick={() => onRemoveJob(job.id)}>
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      )}
     </>
   );
 };

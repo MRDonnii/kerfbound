@@ -607,8 +607,8 @@ export const CadCanvas: React.FC<Props> = ({
     // Draw shapes
     const drawOne = (s: CadShape, isDraft = false) => {
       const layer = layers[s.layerId];
-      if (!isDraft && (s.hidden || !layer?.show)) return;
-      const color = layer?.color || '#f8fafc';
+      if (!isDraft && (s.hidden || (mode === 'laser' && !layer?.show))) return;
+      const color = mode === 'vinyl' ? '#38bdf8' : layer?.color || '#f8fafc';
       const isSelected = selectedIds.includes(s.id);
 
       if (s.kind === 'image') {

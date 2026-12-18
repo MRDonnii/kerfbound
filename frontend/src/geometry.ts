@@ -1143,12 +1143,10 @@ export function generateFrameGcode(
 export function exportShapesToSvg(
   shapes: CadShape[],
   mirrorX: boolean,
-  weedingLines = false,
-  layerFilter: number | null = null
+  weedingHorizontal = false,
+  weedingVertical = false
 ): string {
-  const filtered = shapes.filter(
-    (s) => !s.hidden && s.kind !== 'image' && (layerFilter === null || s.layerId === layerFilter)
-  );
+  const filtered = shapes.filter((s) => !s.hidden && s.kind !== 'image');
   const bounds = getSelectionBounds(filtered);
   if (!bounds) return '<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm"></svg>';
   const w = Math.max(1, bounds.width);
@@ -1168,9 +1166,67 @@ export function exportShapesToSvg(
       pathEls.push(`<path d="${d}" fill="none" stroke="#000" stroke-width="0.2"/>`);
     }
   }
-  if (weedingLines && h > 40) {
+  if (weedingHorizontal && h > 30) {
     const midY = (h / 2).toFixed(3);
     pathEls.push(`<path d="M0 ${midY} L${w.toFixed(3)} ${midY}" fill="none" stroke="#000" stroke-width="0.2"/>`);
   }
+  if (weedingVertical && w > 30) {
+    const midX = (w / 2).toFixed(3);
+    pathEls.push(`<path d="M${midX} 0 L${midX} ${h.toFixed(3)}" fill="none" stroke="#000" stroke-width="0.2"/>`);
+  }
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w.toFixed(3)}mm" height="${h.toFixed(3)}mm" viewBox="0 0 ${w.toFixed(3)} ${h.toFixed(3)}">${pathEls.join('')}</svg>`;
+}
+
+// SignMaster-style Test Cut (15x15 mm square with inner triangle to test blade depth & offset)
+export function generateTestCutSvg(): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="15mm" height="15mm" viewBox="0 0 15 15">
+    <path d="M0 0 L15 0 L15 15 L0 15 Z" fill="none" stroke="#000" stroke-width="0.2"/>
+    <path d="M7.5 2.5 L12.5 12.5 L2.5 12.5 Z" fill="none" stroke="#000" stroke-width="0.2"/>
+  </svg>`;
+}
+
+// Shelf-based Auto-Nesting for Vinyl roll (packs all shapes tightly inside maxWidthMm)
+export function autoNestShapes(shapes: CadShape[], maxWidthMm: number, gapMm = 4): CadShape[] {
+  const margin = 5;
+  const usableW = Math.max(20, maxWidthMm - margin * 2);
+
+  // Group shapes by groupId so grouped items stay together
+  const groups: CadShape[][] = [];
+  const seenGroups = new Set<string>();
+  for (const s of shapes) {
+    if (s.groupId) {
+      if (seenGroups.has(s.groupId)) continue;
+      seenGroups.add(s.groupId);
+      groups.push(shapes.filter((x) => x.groupId === s.groupId));
+    } else {
+      groups.push([s]);
+    }
+  }
+
+  // Sort tallest first for optimal shelf packing
+  const measured = groups
+    .map((items) => ({ items, b: getSelectionBounds(items) }))
+    .filter((g): g is { items: CadShape[]; b: Bounds } => g.b !== null)
+    .sort((a, b) => b.b.height - a.b.height);
+
+  let curX = margin;
+  let curY = margin;
+  let shelfH = 0;
+  const out: CadShape[] = [];
+
+  for (const g of measured) {
+    if (curX > margin && curX + g.b.width > margin + usableW) {
+      curX = margin;
+      curY += shelfH + gapMm;
+      shelfH = 0;
+    }
+    const dx = curX - g.b.minX;
+    const dy = curY - g.b.minY;
+    for (const item of g.items) {
+      out.push(moveShape(item, dx, dy));
+    }
+    curX += g.b.width + gapMm;
+    shelfH = Math.max(shelfH, g.b.height);
+  }
+  return out;
 }

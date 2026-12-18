@@ -8,12 +8,14 @@ import {
   createDefaultLayers,
 } from './layers';
 import {
+  autoNestShapes,
   convertToPath,
   createOffsetShape,
   createWeldShape,
   exportShapesToSvg,
   generateFrameGcode,
   generateLaserGcode,
+  generateTestCutSvg,
   getSelectionBounds,
   mirrorShape,
   moveShape,
@@ -34,6 +36,7 @@ import {
   MachineMode,
   MaterialPreset,
   NetworkInfo,
+  ParkedVinylJob,
   SystemStatus,
   ToolId,
   ToolsStatus,
@@ -135,6 +138,7 @@ export const App: React.FC = () => {
   // Live hardware states
   const [laser, setLaser] = useState<LaserView | null>(null);
   const [vinylStatus, setVinylStatus] = useState<SystemStatus | null>(null);
+  const [parkedVinylJobs, setParkedVinylJobs] = useState<ParkedVinylJob[]>([]);
   const [tools, setTools] = useState<ToolsStatus | null>(null);
   const [network, setNetwork] = useState<NetworkInfo | null>(null);
   const [networkOpen, setNetworkOpen] = useState(false);
@@ -238,6 +242,9 @@ export const App: React.FC = () => {
   useEffect(() => {
     api.getVersion().then((v) => setVersion(v.version)).catch(() => {});
     api.getNetwork().then(setNetwork).catch(() => {});
+    api.getVinylArchive().then((jobs) => {
+      if (Array.isArray(jobs)) setParkedVinylJobs(jobs);
+    }).catch(() => {});
     api.getMaterials().then((m) => {
       if (Array.isArray(m) && m.length > 0) setMaterials(m);
     }).catch(() => {});
@@ -774,7 +781,7 @@ export const App: React.FC = () => {
         shapes,
         vinylConfig.mirrorX,
         Boolean(vinylConfig.weedingLines),
-        vinylConfig.layerFilter ?? null
+        Boolean(vinylConfig.weedingVertical)
       );
       const design = await api.importDesign(svg, projectName);
       await api.addVinylJob({
@@ -796,6 +803,49 @@ export const App: React.FC = () => {
       await refreshHardware();
       notify('Lagt i Megacut skærekø!');
     });
+
+  const handleVinylTestCut = () =>
+    withBusy(async () => {
+      const svg = generateTestCutSvg();
+      const design = await api.importDesign(svg, 'Test Cut 15x15mm');
+      await api.addVinylJob({
+        name: 'Test Cut (15×15 mm)',
+        design,
+        settings: {
+          machine_width: vinylConfig.machineWidth,
+          area_x: vinylConfig.areaX,
+          area_y: vinylConfig.areaY,
+          copies: 1,
+          columns: 1,
+          spacing: 5,
+          weed: 0,
+          overcut: vinylConfig.overcut,
+          inside_first: true,
+          return_to_origin: true,
+        },
+      });
+      await refreshHardware();
+      notify('Test Cut (15×15 mm) lagt i Megacut-køen!');
+    });
+
+  const handleParkVinylJob = async () => {
+    const suggested = projectName === 'Unavngivet projekt' ? `Vinyl-opgave ${parkedVinylJobs.length + 1}` : projectName;
+    const name = window.prompt('Navn på parkeret vinyl-opgave:', suggested);
+    if (!name || !name.trim()) return;
+    try {
+      const updated = await api.saveVinylArchive({
+        id: uid(),
+        name: name.trim(),
+        savedAt: Date.now(),
+        shapes,
+        config: vinylConfig,
+      });
+      setParkedVinylJobs(updated);
+      notify(`Parkerede "${name.trim()}" på Raspberry Pi’en`);
+    } catch (err) {
+      notify((err as Error).message);
+    }
+  };
 
   return (
     <div className="studio-root" data-mode={mode}>
@@ -884,12 +934,14 @@ export const App: React.FC = () => {
             onContextMenu={(screenX, screenY, mm) => setContextMenu({ screenX, screenY, mm })}
           />
 
-          <LayerPalette
-            layers={layers}
-            activeLayerId={activeLayerId}
-            usedLayerIds={usedLayerIds}
-            onSelectLayer={handleSelectLayerPalette}
-          />
+          {mode === 'laser' && (
+            <LayerPalette
+              layers={layers}
+              activeLayerId={activeLayerId}
+              usedLayerIds={usedLayerIds}
+              onSelectLayer={handleSelectLayerPalette}
+            />
+          )}
         </div>
 
         <aside className="right-dock">
@@ -1101,11 +1153,34 @@ export const App: React.FC = () => {
                 <VinylPanel
                   config={vinylConfig}
                   shapes={shapes}
-                  layers={layers}
-                  usedLayerIds={usedLayerIds}
                   status={vinylStatus}
+                  parkedJobs={parkedVinylJobs}
                   busy={busy}
                   onUpdate={(patch) => setVinylConfig((prev) => ({ ...prev, ...patch }))}
+                  onAutoNest={() => {
+                    const nested = autoNestShapes(shapes, vinylConfig.areaX, vinylConfig.spacing || 4);
+                    commitShapes(nested);
+                    setZoomFitNonce((n) => n + 1);
+                    notify(`Pakkede ${nested.length} objekt(er) tæt på ${vinylConfig.areaX} mm rulle`);
+                  }}
+                  onTestCut={handleVinylTestCut}
+                  onParkJob={handleParkVinylJob}
+                  onLoadParkedJob={(job) => {
+                    setProjectName(job.name);
+                    commitShapes(job.shapes);
+                    setVinylConfig(job.config);
+                    setSelectedIds([]);
+                    setZoomFitNonce((n) => n + 1);
+                    notify(`Åbnede parkeret opgave: ${job.name}`);
+                  }}
+                  onDeleteParkedJob={async (id) => {
+                    try {
+                      setParkedVinylJobs(await api.deleteVinylArchive(id));
+                      notify('Fjernede opgave fra parkering');
+                    } catch (err) {
+                      notify((err as Error).message);
+                    }
+                  }}
                   onSendToQueue={handleSendVinyl}
                   onStartJob={(id) =>
                     withBusy(async () => {

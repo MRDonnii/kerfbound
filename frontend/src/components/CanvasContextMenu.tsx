@@ -197,32 +197,36 @@ export const CanvasContextMenu: React.FC<Props> = ({
             </button>
           )}
 
-          <div className="ctx-sep" />
-          <div className="ctx-section">Tildel farvelag</div>
-          <div className="row" style={{ padding: '4px 6px', gap: 4, flexWrap: 'wrap' }}>
-            {[0, 1, 2, 3, 4, 5, 6, 7].map((lid) => (
-              <button
-                key={lid}
-                type="button"
-                title={`${layers[lid].code} · ${layers[lid].name}`}
-                onClick={() => run(() => onAssignLayer(lid))}
-                style={{
-                  width: 24,
-                  height: 20,
-                  borderRadius: 4,
-                  border: '1px solid rgba(255,255,255,0.2)',
-                  background: layers[lid].color,
-                  color: '#0b0e14',
-                  fontSize: 9,
-                  fontWeight: 700,
-                  fontFamily: 'var(--font-mono)',
-                  cursor: 'pointer',
-                }}
-              >
-                {String(lid).padStart(2, '0')}
-              </button>
-            ))}
-          </div>
+          {mode === 'laser' && (
+            <>
+              <div className="ctx-sep" />
+              <div className="ctx-section">Tildel farvelag</div>
+              <div className="row" style={{ padding: '4px 6px', gap: 4, flexWrap: 'wrap' }}>
+                {[0, 1, 2, 3, 4, 5, 6, 7].map((lid) => (
+                  <button
+                    key={lid}
+                    type="button"
+                    title={`${layers[lid].code} · ${layers[lid].name}`}
+                    onClick={() => run(() => onAssignLayer(lid))}
+                    style={{
+                      width: 24,
+                      height: 20,
+                      borderRadius: 4,
+                      border: '1px solid rgba(255,255,255,0.2)',
+                      background: layers[lid].color,
+                      color: '#0b0e14',
+                      fontSize: 9,
+                      fontWeight: 700,
+                      fontFamily: 'var(--font-mono)',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {String(lid).padStart(2, '0')}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
 
           <div className="ctx-sep" />
           <button className="ctx-item ctx-item-danger" onClick={() => run(onDelete)}>

@@ -1,4 +1,4 @@
-import { LaserView, MaterialPreset, NetworkInfo, SystemStatus, ToolsStatus } from './types';
+import { LaserView, MaterialPreset, NetworkInfo, ParkedVinylJob, SystemStatus, ToolsStatus } from './types';
 
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -119,4 +119,14 @@ export const api = {
   startVinylJob: (id: string) => apiJson<void>(`/api/jobs/${id}/start`, { method: 'POST' }),
   stopVinylJob: (id: string) => apiJson<void>(`/api/jobs/${id}/stop`, { method: 'POST' }),
   removeVinylJob: (id: string) => apiJson<void>(`/api/jobs/${id}/remove`, { method: 'POST' }),
+  getVinylArchive: () => apiJson<ParkedVinylJob[]>('/api/vinyl/archive'),
+  saveVinylArchive: (item: ParkedVinylJob) =>
+    apiJson<ParkedVinylJob[]>('/api/vinyl/archive', {
+      method: 'POST',
+      body: JSON.stringify(item),
+    }),
+  deleteVinylArchive: (id: string) =>
+    apiJson<ParkedVinylJob[]>(`/api/vinyl/archive/${encodeURIComponent(id)}`, {
+      method: 'POST',
+    }),
 };

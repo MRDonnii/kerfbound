@@ -196,6 +196,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/serial-ports", get(list_serial_ports))
         .route("/api/network", get(get_network).post(set_network))
         .route("/api/materials", get(get_materials).post(save_materials))
+        .route("/api/vinyl/archive", get(get_vinyl_archive).post(save_vinyl_archive))
+        .route("/api/vinyl/archive/{id}", post(delete_vinyl_archive))
         .route("/api/laser", get(laser_cached))
         .route("/api/laser/status", get(laser_status))
         .route("/api/laser/read", post(laser_read))
@@ -1587,4 +1589,54 @@ async fn set_network(
         target_url,
         fallback_url,
     }))
+}
+
+async fn get_vinyl_archive(State(app): State<App>) -> Result<Json<serde_json::Value>, ApiError> {
+    let path = app.0.data.join("vinyl-archive.json");
+    match fs::read_to_string(&path) {
+        Ok(text) => {
+            let val: serde_json::Value =
+                serde_json::from_str(&text).unwrap_or_else(|_| serde_json::json!([]));
+            Ok(Json(val))
+        }
+        Err(_) => Ok(Json(serde_json::json!([]))),
+    }
+}
+
+async fn save_vinyl_archive(
+    State(app): State<App>,
+    Json(item): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let path = app.0.data.join("vinyl-archive.json");
+    let mut list: Vec<serde_json::Value> = fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+        list.retain(|x| x.get("id").and_then(|v| v.as_str()) != Some(id));
+    }
+    list.insert(0, item);
+    if list.len() > 100 {
+        list.truncate(100);
+    }
+    let text = serde_json::to_string_pretty(&list)
+        .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    fs::write(&path, text).map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(serde_json::Value::Array(list)))
+}
+
+async fn delete_vinyl_archive(
+    State(app): State<App>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let path = app.0.data.join("vinyl-archive.json");
+    let mut list: Vec<serde_json::Value> = fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    list.retain(|x| x.get("id").and_then(|v| v.as_str()) != Some(id.as_str()));
+    let text = serde_json::to_string_pretty(&list)
+        .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    fs::write(&path, text).map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(serde_json::Value::Array(list)))
 }

@@ -186,12 +186,21 @@ export interface VinylConfig {
   spacing: number;
   weed: number;
   overcut: number;
+  bladeOffset?: number;
   insideFirst: boolean;
   returnToOrigin: boolean;
   mirrorX: boolean;
   weedingLines?: boolean;
-  layerFilter?: number | null;
+  weedingVertical?: boolean;
   foilPricePerSqm?: number;
+}
+
+export interface ParkedVinylJob {
+  id: string;
+  name: string;
+  savedAt: number;
+  shapes: CadShape[];
+  config: VinylConfig;
 }
 
 export interface LaserJobOptions {
