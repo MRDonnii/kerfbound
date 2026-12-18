@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Camera, Flame, Layers, Scissors, Terminal } from 'lucide-react';
 import { api } from './api';
 import {
@@ -35,7 +35,7 @@ import { parseDxfToShapes } from './dxf';
 import { BooleanOp, performBoolean } from './boolean';
 import { resolveVectorizedShapes } from './textVector';
 import { parseGcodeToShapes, parseHpglToShapes, parseLbrnToProject } from './importers';
-import { DEFAULT_MACHINES } from './machines';
+import { DEFAULT_MACHINES, matchLaserProfile } from './machines';
 import {
   CadShape,
   CameraCalibration,
@@ -158,7 +158,7 @@ export const App: React.FC = () => {
   const [materials, setMaterials] = useState<MaterialPreset[]>(DEFAULT_MATERIALS);
   const [machines, setMachines] = useState<MachineProfile[]>(DEFAULT_MACHINES);
   const [activeMachineId, setActiveMachineId] = useState<string>(DEFAULT_MACHINES[0].id);
-  const [showAllMachines, setShowAllMachines] = useState(false);
+  const lastDetectedLaserRef = useRef<string>('');
   const [fontFamilies, setFontFamilies] = useState<string[]>([]);
 
   // Live hardware states
@@ -916,28 +916,37 @@ export const App: React.FC = () => {
     applyMachineProfile(m, false);
   }, [applyMachineProfile]);
 
-  // Auto-switch to the connected machine when only one machine type is plugged in
+  // Auto-detect connected laser model from GRBL $$ settings/firmware and jump to matching library profile
   useEffect(() => {
-    if (showAllMachines) return;
-    const laserConn = Boolean(laser?.connected || vinylStatus?.laser_connected);
-    const vinylConn = Boolean(vinylStatus?.connected);
-    const onlyKind: MachineMode | null =
-      laserConn && !vinylConn ? 'laser' : vinylConn && !laserConn ? 'vinyl' : null;
-    if (!onlyKind) return;
-    const current = machines.find((m) => m.id === activeMachineId);
-    if (mode === onlyKind && current?.kind === onlyKind) return;
-    let preferredId: string | null = null;
-    try {
-      preferredId = localStorage.getItem(`kerfbound.lastMachine.${onlyKind}`);
-    } catch { /* ignore */ }
-    const target =
-      (preferredId ? machines.find((m) => m.id === preferredId && m.kind === onlyKind) : undefined) ||
-      machines.find((m) => m.kind === onlyKind);
-    if (target) {
-      applyMachineProfile(target, true);
-      notify(`Tilsluttet maskine fundet: ${target.name}`);
+    const isConnected = Boolean(laser?.connected);
+    if (!isConnected) {
+      lastDetectedLaserRef.current = '';
+      return;
     }
-  }, [laser, vinylStatus, showAllMachines, machines, activeMachineId, mode, applyMachineProfile, notify]);
+    const settings = laser?.profile?.settings;
+    const widthMm = settings?.['130'];
+    const heightMm = settings?.['131'];
+    const maxS = settings?.['30'];
+    const maxSpeedMmMin = settings?.['110'];
+    const firmware = laser?.profile?.firmware ?? '';
+    const fingerprint = `${widthMm ?? ''}x${heightMm ?? ''}:${maxS ?? ''}:${maxSpeedMmMin ?? ''}:${firmware}`;
+    if (lastDetectedLaserRef.current === fingerprint) return;
+
+    const matched = matchLaserProfile(machines, {
+      widthMm,
+      heightMm,
+      maxS,
+      maxSpeedMmMin,
+      firmware,
+    });
+    lastDetectedLaserRef.current = fingerprint;
+
+    if (matched) {
+      applyMachineProfile(matched, true);
+      const dims = widthMm && heightMm ? ` (${Math.round(widthMm)}×${Math.round(heightMm)} mm)` : '';
+      notify(`Genkendte laser: ${matched.name}${dims}`);
+    }
+  }, [laser, machines, applyMachineProfile, notify]);
 
   const handleUploadFont = async (file: File) => {
     try {
@@ -1235,8 +1244,6 @@ export const App: React.FC = () => {
         mode={mode}
         machines={machines}
         activeMachineId={activeMachineId}
-        showAllMachines={showAllMachines}
-        onToggleShowAllMachines={() => setShowAllMachines((v) => !v)}
         onSelectMachine={handleSelectMachine}
         onModeChange={(nextMode) => {
           setMode(nextMode);

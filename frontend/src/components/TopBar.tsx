@@ -25,8 +25,6 @@ interface Props {
   mode: MachineMode;
   machines: MachineProfile[];
   activeMachineId: string;
-  showAllMachines: boolean;
-  onToggleShowAllMachines: () => void;
   onSelectMachine: (machine: MachineProfile) => void;
   onModeChange: (mode: MachineMode) => void;
   projectName: string;
@@ -59,8 +57,6 @@ export const TopBar: React.FC<Props> = ({
   mode,
   machines,
   activeMachineId,
-  showAllMachines,
-  onToggleShowAllMachines,
   onSelectMachine,
   onModeChange,
   projectName,
@@ -94,14 +90,6 @@ export const TopBar: React.FC<Props> = ({
 
   const laserConnected = Boolean(laser?.connected || vinyl?.laser_connected);
   const vinylConnected = Boolean(vinyl?.connected);
-  const singleConnectedKind: MachineMode | null =
-    laserConnected && !vinylConnected ? 'laser' : vinylConnected && !laserConnected ? 'vinyl' : null;
-  const filterToConnected = !showAllMachines && singleConnectedKind !== null;
-  const visibleMachines = filterToConnected
-    ? machines.filter((m) => m.kind === singleConnectedKind)
-    : machines;
-  const showLaserBtn = !filterToConnected || singleConnectedKind === 'laser';
-  const showVinylBtn = !filterToConnected || singleConnectedKind === 'vinyl';
 
   return (
     <header className="topbar">
@@ -113,40 +101,32 @@ export const TopBar: React.FC<Props> = ({
         </div>
 
         <div className="mode-switch" role="group" aria-label="Vælg maskine">
-          {showLaserBtn && (
-            <button
-              type="button"
-              className={`mode-btn ${mode === 'laser' ? 'active-laser' : ''}`}
-              onClick={() => onModeChange('laser')}
-              title={laserConnected ? 'Laser er tilsluttet' : 'Laser er ikke tilsluttet'}
-            >
-              <Flame size={14} />
-              Laser
-            </button>
-          )}
-          {showVinylBtn && (
-            <button
-              type="button"
-              className={`mode-btn ${mode === 'vinyl' ? 'active-vinyl' : ''}`}
-              onClick={() => onModeChange('vinyl')}
-              title={vinylConnected ? 'Vinylplotter er tilsluttet' : 'Vinylplotter er ikke tilsluttet'}
-            >
-              <Scissors size={14} />
-              Vinyl
-            </button>
-          )}
+          <button
+            type="button"
+            className={`mode-btn ${mode === 'laser' ? 'active-laser' : ''}`}
+            onClick={() => onModeChange('laser')}
+            title={laserConnected ? 'Laser tilsluttet' : 'Laser offline (du kan stadig designe)'}
+          >
+            <Flame size={14} />
+            Laser
+          </button>
+          <button
+            type="button"
+            className={`mode-btn ${mode === 'vinyl' ? 'active-vinyl' : ''}`}
+            onClick={() => onModeChange('vinyl')}
+            title={vinylConnected ? 'Vinylplotter tilsluttet' : 'Vinylplotter offline (du kan stadig designe)'}
+          >
+            <Scissors size={14} />
+            Vinyl
+          </button>
         </div>
 
         <select
-          value={visibleMachines.some((x) => x.id === activeMachineId) ? activeMachineId : (visibleMachines[0]?.id ?? '')}
+          value={machines.some((x) => x.id === activeMachineId) ? activeMachineId : (machines[0]?.id ?? '')}
           aria-label="Vælg aktiv maskinprofil"
-          title={
-            filterToConnected
-              ? `Viser kun tilsluttede ${singleConnectedKind === 'laser' ? 'laser' : 'vinyl'}-profiler`
-              : 'Skift mellem dine gemte maskinprofiler'
-          }
+          title="Skift mellem dine gemte maskinprofiler (skifter automatisk ved ny genkendt laser)"
           onChange={(e) => {
-            const m = visibleMachines.find((x) => x.id === e.target.value);
+            const m = machines.find((x) => x.id === e.target.value);
             if (m) onSelectMachine(m);
           }}
           style={{
@@ -159,28 +139,12 @@ export const TopBar: React.FC<Props> = ({
             maxWidth: 195,
           }}
         >
-          {visibleMachines.map((m) => (
+          {machines.map((m) => (
             <option key={m.id} value={m.id}>
               {m.kind === 'laser' ? '⚡ ' : '✂ '}{m.name}
             </option>
           ))}
         </select>
-
-        {singleConnectedKind !== null && (
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={onToggleShowAllMachines}
-            title={
-              filterToConnected
-                ? 'Vis også frakoblede maskiner (offline forberedelse)'
-                : 'Vis kun den tilsluttede maskine'
-            }
-            style={{ fontSize: 11, padding: '4px 7px', opacity: filterToConnected ? 0.72 : 1 }}
-          >
-            {filterToConnected ? 'Alle' : 'Kun tilsluttet'}
-          </button>
-        )}
 
         <div className="tb-sep" />
 

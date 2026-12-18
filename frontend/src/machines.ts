@@ -151,3 +151,74 @@ export const MACHINE_CATALOG: MachineProfile[] = [
     protocol: 'HPGL / DMPL',
   },
 ];
+
+const BRAND_KEYWORDS = [
+  'sculpfun',
+  'xtool',
+  'ortur',
+  'atomstack',
+  'creality',
+  'falcon',
+  'k40',
+  'roland',
+  'graphtec',
+  'summa',
+  'summacut',
+  'uscutter',
+  'vevor',
+  'refine',
+  'pcut',
+  'megacut',
+];
+
+/** Match a connected GRBL laser against the saved machine library using $130/$131/$110/$30 and firmware/USB clues. */
+export function matchLaserProfile(
+  machines: MachineProfile[],
+  info: { widthMm?: number; heightMm?: number; maxS?: number; maxSpeedMmMin?: number; firmware?: string; portHint?: string },
+): MachineProfile | null {
+  const candidates = machines.filter((m) => m.kind === 'laser');
+  if (!candidates.length) return null;
+
+  const fw = `${info.firmware ?? ''} ${info.portHint ?? ''}`.toLowerCase();
+  let best: MachineProfile | null = null;
+  let bestScore = 0;
+
+  for (const m of candidates) {
+    let score = 0;
+    const nameL = m.name.toLowerCase();
+
+    if (info.widthMm && info.heightMm) {
+      const dw = Math.abs(m.widthMm - info.widthMm);
+      const dh = Math.abs(m.heightMm - info.heightMm);
+      if (dw <= 5 && dh <= 5) {
+        score += 100;
+      } else if (dw <= 25 && dh <= 25) {
+        score += 40;
+      }
+    }
+
+    for (const kw of BRAND_KEYWORDS) {
+      if (fw.includes(kw) && nameL.includes(kw)) {
+        score += 50;
+        break;
+      }
+    }
+
+    if (info.maxSpeedMmMin && m.maxSpeedMmMin) {
+      if (Math.abs(m.maxSpeedMmMin - info.maxSpeedMmMin) <= 1500) {
+        score += 15;
+      }
+    }
+
+    if (info.maxS && m.maxS && Math.abs(m.maxS - info.maxS) <= 5) {
+      score += 10;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = m;
+    }
+  }
+
+  return bestScore >= 50 ? best : null;
+}
