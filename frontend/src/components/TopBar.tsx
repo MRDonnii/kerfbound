@@ -128,9 +128,9 @@ export const TopBar: React.FC<Props> = ({
         <button
           className="btn"
           onClick={() => svgInputRef.current?.click()}
-          title="Importér SVG- eller DXF-tegning"
+          title="Importér SVG, DXF, LightBurn (.lbrn2/.lbrn), HPGL/PLT (.plt/.hpgl) eller G-code (.gcode/.nc)"
         >
-          <Upload size={14} /> SVG/DXF
+          <Upload size={14} /> Importér
         </button>
         <button
           className="btn"
@@ -161,7 +161,7 @@ export const TopBar: React.FC<Props> = ({
         <input
           ref={svgInputRef}
           type="file"
-          accept=".svg,.dxf,image/svg+xml"
+          accept=".svg,.dxf,.lbrn2,.lbrn,.plt,.hpgl,.gcode,.nc,.gc,image/svg+xml"
           hidden
           onChange={(e) => {
             const f = e.target.files?.[0];

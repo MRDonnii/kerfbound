@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { BookOpen, Check, Download, Plus, Trash2, Upload } from 'lucide-react';
 import { LayerMode, MaterialPreset } from '../types';
+import { DEFAULT_MATERIALS } from '../layers';
 import { uid } from '../geometry';
 import { InfoButton } from './HelpModal';
 
@@ -139,6 +140,22 @@ export const LibraryPanel: React.FC<Props> = ({
               title="Eksportér som LightBurn .clb"
             >
               <Download size={12} />
+            </button>
+            <button
+              className="btn btn-ghost"
+              style={{ padding: '2px 6px', fontSize: 10.5 }}
+              onClick={() => {
+                const existing = new Set(materials.map((m) => `${m.material}|${m.thickness}|${m.operation}`));
+                const extras = DEFAULT_MATERIALS.filter(
+                  (m) => !existing.has(`${m.material}|${m.thickness}|${m.operation}`)
+                );
+                if (extras.length > 0) {
+                  onSaveMaterials([...materials, ...extras]);
+                }
+              }}
+              title="Tilføj standard LaserGRBL/LightBurn materialeprofiler der mangler"
+            >
+              +Pakke
             </button>
             <button className="btn btn-primary" style={{ padding: '3px 8px', fontSize: 11 }} onClick={() => setAdding(!adding)}>
               <Plus size={12} /> Ny

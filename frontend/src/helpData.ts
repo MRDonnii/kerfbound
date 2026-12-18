@@ -197,8 +197,9 @@ export const HELP_TOPICS: HelpTopic[] = [
     whatItDoes:
       'Indbyggede generatorer og CAD-import der sparer dig for manuel konstruktion af kasser, runde logoer, serie-oplæg og tekniske DXF-tegninger.',
     steps: [
-      'Klik på "Værktøjer" i topbaren for Box Maker, Array, Buetekst (tekst langs cirkel), Code 39 Stregkode og Hurtigformer.',
-      'Klik på "SVG/DXF" i topbaren for at importere både SVG-filer og DXF-tegninger direkte fra Fusion 360, FreeCAD eller AutoCAD.',
+      'Klik på "Værktøjer" i topbaren for Box Maker, Array, Buetekst (tekst langs cirkel), Code 39 Stregkode, QR-kode, Slids-justering, Navne-batch og Hurtigformer.',
+      'Importér direkte fra andre programmer (klik Importér eller træk-og-slip): SVG, DXF (Fusion 360/FreeCAD/AutoCAD), LightBurn projekter (.lbrn2 / .lbrn inkl. lagindstillinger!), HPGL/PLT (SignMaster/VinylMaster/CorelDraw) samt G-code (.gcode/.nc/.gc fra LaserGRBL).',
+      'Eksportér til SVG, DXF, G-code eller HPGL. I Materialebiblioteket (Bib.) kan du også importere/eksportere LightBurn .clb og tilføje den udvidede standardpakke (+Pakke).',
       'Markér flere objekter og tryk Ctrl+G for at gruppere dem (eller Ctrl+Shift+G for at opløse gruppen igen).',
     ],
   },

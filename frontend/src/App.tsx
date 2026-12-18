@@ -34,6 +34,7 @@ import { loadImageAsync, maskImageWithPolylines } from './imaging';
 import { parseDxfToShapes } from './dxf';
 import { BooleanOp, performBoolean } from './boolean';
 import { resolveVectorizedShapes } from './textVector';
+import { parseGcodeToShapes, parseHpglToShapes, parseLbrnToProject } from './importers';
 import {
   CadShape,
   CameraCalibration,
@@ -745,17 +746,53 @@ export const App: React.FC = () => {
 
   const handleImportSvg = async (file: File) => {
     const text = await file.text();
-    const isDxf = file.name.toLowerCase().endsWith('.dxf');
+    const lower = file.name.toLowerCase();
+
+    if (lower.endsWith('.lbrn2') || lower.endsWith('.lbrn')) {
+      const { shapes: imported, layerPatches } = parseLbrnToProject(text);
+      if (imported.length === 0) {
+        notify('Ingen vektorformer fundet i LightBurn-filen');
+        return;
+      }
+      const patchIds = Object.keys(layerPatches).map(Number);
+      if (patchIds.length > 0) {
+        setLayers((prev) => {
+          const next = { ...prev };
+          for (const lid of patchIds) {
+            next[lid] = { ...next[lid], ...layerPatches[lid] };
+          }
+          return next;
+        });
+        setPinnedLayerIds((prev) => Array.from(new Set([...prev, ...patchIds])));
+      }
+      commitShapes([...shapes, ...imported]);
+      setSelectedIds(imported.map((s) => s.id));
+      setZoomFitNonce((n) => n + 1);
+      notify(`Importerede ${imported.length} objekt(er) & ${patchIds.length} lag fra LightBurn (${file.name})`);
+      return;
+    }
+
+    const isDxf = lower.endsWith('.dxf');
+    const isHpgl = lower.endsWith('.plt') || lower.endsWith('.hpgl');
+    const isGcode = lower.endsWith('.gcode') || lower.endsWith('.nc') || lower.endsWith('.gc');
+    const label = isDxf ? 'DXF' : isHpgl ? 'HPGL/PLT' : isGcode ? 'G-code' : 'SVG';
+
     const imported = isDxf
       ? parseDxfToShapes(text, activeLayerId)
+      : isHpgl
+      ? parseHpglToShapes(text, activeLayerId)
+      : isGcode
+      ? parseGcodeToShapes(text, activeLayerId)
       : parseSvgToShapes(text, activeLayerId);
+
     if (imported.length === 0) {
-      notify(`Ingen vektorformer fundet i ${isDxf ? 'DXF' : 'SVG'}-filen`);
+      notify(`Ingen vektorformer fundet i ${label}-filen`);
       return;
     }
     commitShapes([...shapes, ...imported]);
     setSelectedIds(imported.map((s) => s.id));
-    notify(`Importerede ${imported.length} objekt(er) fra ${file.name}`);
+    setZoomFitNonce((n) => n + 1);
+    notify(`Importerede ${imported.length} objekt(er) fra ${label} (${file.name})`);
   };
 
   const handleImportImage = async (file: File) => {
@@ -894,7 +931,7 @@ export const App: React.FC = () => {
       const lower = file.name.toLowerCase();
       if (lower.endsWith('.kerfbound') || lower.endsWith('.json')) {
         await handleOpenProject(file);
-      } else if (lower.endsWith('.svg') || lower.endsWith('.dxf')) {
+      } else if (/\.(svg|dxf|lbrn2|lbrn|plt|hpgl|gcode|nc|gc)$/i.test(lower)) {
         await handleImportSvg(file);
       } else if (/\.(png|jpe?g|webp|bmp)$/i.test(lower)) {
         await handleImportImage(file);
@@ -1813,7 +1850,7 @@ export const App: React.FC = () => {
             pointerEvents: 'none',
           }}
         >
-          Slip fil her for at importere (.svg, .dxf, .png, .jpg, .kerfbound)
+          Slip fil her for at importere (.svg, .dxf, .lbrn2, .plt/.hpgl, .gcode/.nc, .png, .jpg, .kerfbound)
         </div>
       )}
 
