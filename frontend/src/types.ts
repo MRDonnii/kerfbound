@@ -225,6 +225,7 @@ export interface VinylConfig {
   weedingLines?: boolean;
   weedingVertical?: boolean;
   foilPricePerSqm?: number;
+  rollLengthCm?: number;
 }
 
 export interface ParkedVinylJob {
@@ -338,6 +339,7 @@ export interface KerfboundProject {
   layers: Record<number, LayerConfig>;
   vinyl: VinylConfig;
   laserOptions: LaserJobOptions;
+  notes?: string;
 }
 
 export type AiProvider = 'ollama' | 'gemini' | 'openai' | 'custom';

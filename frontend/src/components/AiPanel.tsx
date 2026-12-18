@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ImagePlus, Send, Settings, Sparkles, Trash2 } from 'lucide-react';
+import { Copy, ImagePlus, Send, Settings, Sparkles, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { AiConfig, CadShape, LaserJobOptions, LaserView, LayerConfig, MachineMode, VinylConfig } from '../types';
 
@@ -41,6 +41,7 @@ export const AiPanel: React.FC<Props> = ({
   const [messages, setMessages] = useState<ChatMsg[]>([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -208,6 +209,52 @@ export const AiPanel: React.FC<Props> = ({
         ))}
       </div>
 
+      <select
+        defaultValue=""
+        disabled={busy}
+        aria-label="Vælg materiale til AI-anbefaling"
+        onChange={(e) => {
+          const mat = e.target.value;
+          e.target.value = '';
+          if (!mat) return;
+          ask(
+            mode === 'laser'
+              ? `Giv mig præcise start-indstillinger (gravering + skæring: hastighed mm/min, effekt %, passes, air assist, tabs og fokus-tip) til "${mat}" på min GRBL-laser. Nævn kort sikkerhed hvis relevant.`
+              : `Giv mig præcise skære-indstillinger (overcut, blade offset, spejlvending, knivvinkel og afpilningstips) til "${mat}" på min vinylplotter.`,
+          );
+        }}
+        style={{
+          background: 'var(--bg-input)',
+          border: '1px solid var(--border)',
+          color: 'var(--text)',
+          borderRadius: 6,
+          padding: '6px 8px',
+          fontSize: 11.5,
+        }}
+      >
+        <option value="">Materiale-råd (1 klik)...</option>
+        {mode === 'laser' ? (
+          <>
+            <option value="3 mm birkefiner">3 mm birkefiner</option>
+            <option value="5 mm krydsfiner">5 mm krydsfiner</option>
+            <option value="3 mm sort akryl">3 mm sort akryl</option>
+            <option value="Ægte læder (2 mm)">Ægte læder (2 mm)</option>
+            <option value="Skifer / granit (gravering)">Skifer / granit (gravering)</option>
+            <option value="Anodiseret aluminium">Anodiseret aluminium</option>
+            <option value="Kork / bordskåner">Kork / bordskåner</option>
+            <option value="Bølgepap / karton">Bølgepap / karton</option>
+          </>
+        ) : (
+          <>
+            <option value="Oracal 651 (Mat/Blank)">Oracal 651 (Mat/Blank)</option>
+            <option value="HTV Flex (T-shirt)">HTV Flex (T-shirt)</option>
+            <option value="Refleksfolie">Refleksfolie</option>
+            <option value="Frostet vinduesfolie">Frostet vinduesfolie</option>
+            <option value="Print & Cut klistermærke-vinyl">Print &amp; Cut klistermærke-vinyl</option>
+          </>
+        )}
+      </select>
+
       <button
         type="button"
         className="btn btn-ghost"
@@ -269,8 +316,25 @@ export const AiPanel: React.FC<Props> = ({
             }}
           >
             {m.text}
-            {m.meta && (
-              <div style={{ fontSize: 9.5, opacity: 0.55, marginTop: 4 }}>{m.meta}</div>
+            {(m.meta || m.role === 'assistant') && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4, gap: 6 }}>
+                <span style={{ fontSize: 9.5, opacity: 0.55 }}>{m.meta ?? ''}</span>
+                {m.role === 'assistant' && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    style={{ fontSize: 9.5, padding: '2px 5px', opacity: 0.8 }}
+                    onClick={() => {
+                      navigator.clipboard?.writeText(m.text).then(() => {
+                        setCopiedIdx(i);
+                        setTimeout(() => setCopiedIdx(null), 1500);
+                      }).catch(() => {});
+                    }}
+                  >
+                    <Copy size={10} /> {copiedIdx === i ? 'Kopieret' : 'Kopiér'}
+                  </button>
+                )}
+              </div>
             )}
           </div>
         ))}

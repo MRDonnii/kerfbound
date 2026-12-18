@@ -38,6 +38,40 @@ interface Props {
 
 const FOIL_PRESETS = ['305', '381', '500', '610', '762', '1000', '1220', '1350'];
 
+interface FoilMaterialProfile {
+  id: string;
+  label: string;
+  patch: Partial<VinylConfig>;
+}
+
+const FOIL_MATERIAL_PROFILES: FoilMaterialProfile[] = [
+  {
+    id: 'oracal651',
+    label: 'Oracal 651 (Mat/Blank)',
+    patch: { mirrorX: false, overcut: 0.4, bladeOffset: 0.25, weed: 5, foilPricePerSqm: 65 },
+  },
+  {
+    id: 'htv-flex',
+    label: 'HTV Flex (T-shirt · Auto-spejl)',
+    patch: { mirrorX: true, overcut: 0.5, bladeOffset: 0.25, weed: 6, foilPricePerSqm: 145 },
+  },
+  {
+    id: 'reflex',
+    label: 'Refleksfolie (60° kniv)',
+    patch: { mirrorX: false, overcut: 0.6, bladeOffset: 0.3, weed: 6, foilPricePerSqm: 195 },
+  },
+  {
+    id: 'frost',
+    label: 'Frostet vinduesfolie',
+    patch: { mirrorX: false, overcut: 0.5, bladeOffset: 0.25, weed: 8, foilPricePerSqm: 120 },
+  },
+  {
+    id: 'sticker',
+    label: 'Klistermærke-vinyl',
+    patch: { mirrorX: false, overcut: 0.35, bladeOffset: 0.25, weed: 4, foilPricePerSqm: 85 },
+  },
+];
+
 export const VinylPanel: React.FC<Props> = ({
   config,
   shapes,
@@ -72,6 +106,9 @@ export const VinylPanel: React.FC<Props> = ({
     : 0;
   const sqm = (totalW * totalH) / 1_000_000;
   const pricePerSqm = config.foilPricePerSqm ?? 65;
+  const rollLengthCm = config.rollLengthCm ?? 0;
+  const usedLenCm = totalH / 10;
+  const remainingLenCm = rollLengthCm > 0 ? rollLengthCm - usedLenCm : null;
 
   return (
     <>
@@ -198,6 +235,60 @@ export const VinylPanel: React.FC<Props> = ({
                 }}
               />
             </div>
+            <div className="row-between" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+              <span>Rullelængde tilbage (cm)</span>
+              <input
+                type="number"
+                min={0}
+                step={10}
+                value={rollLengthCm || ''}
+                placeholder="valgfri"
+                onChange={(e) => onUpdate({ rollLengthCm: Math.max(0, Number(e.target.value) || 0) })}
+                style={{
+                  width: 72,
+                  background: 'var(--bg-input)',
+                  border: '1px solid var(--border)',
+                  borderRadius: 4,
+                  padding: '2px 6px',
+                  color: 'var(--text)',
+                  fontFamily: 'var(--font-mono)',
+                  fontSize: 11,
+                  textAlign: 'right',
+                }}
+              />
+            </div>
+            {remainingLenCm !== null && (
+              <div
+                style={{
+                  fontSize: 11,
+                  fontFamily: 'var(--font-mono)',
+                  padding: '4px 6px',
+                  borderRadius: 4,
+                  background: remainingLenCm >= 0 ? 'rgba(34,197,94,0.12)' : 'rgba(239,68,68,0.18)',
+                  color: remainingLenCm >= 0 ? '#86efac' : '#fca5a5',
+                }}
+              >
+                {remainingLenCm >= 0
+                  ? `Restfolie efter job: ${remainingLenCm.toFixed(1)} cm (${(remainingLenCm / 100).toFixed(2)} m)`
+                  : `⚠️ Mangler ${Math.abs(remainingLenCm).toFixed(1)} cm folie på rullen!`}
+              </div>
+            )}
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, color: 'var(--text-muted)' }}>
+              <span>Hurtig folie-profil (indstiller spejl, overcut, offset &amp; pris)</span>
+              <select
+                defaultValue=""
+                onChange={(e) => {
+                  const prof = FOIL_MATERIAL_PROFILES.find((p) => p.id === e.target.value);
+                  if (prof) onUpdate(prof.patch);
+                  e.target.value = '';
+                }}
+              >
+                <option value="">Vælg folie-profil...</option>
+                {FOIL_MATERIAL_PROFILES.map((p) => (
+                  <option key={p.id} value={p.id}>{p.label}</option>
+                ))}
+              </select>
+            </label>
             <div className="row">
               <button
                 className="btn"
