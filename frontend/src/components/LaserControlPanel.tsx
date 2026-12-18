@@ -29,8 +29,9 @@ interface Props {
   onRealtime: (action: 'pause' | 'resume' | 'reset') => void;
   onToggleTool: (name: 'exhaust' | 'air', on: boolean) => void;
   onRunJob: () => void;
+  onFrame: (firePercent: number) => void;
   onStopJob: () => void;
-  onPowerTest: () => void;
+  onOpenMaterialTest: () => void;
   onReadProfile: () => void;
 }
 
@@ -48,8 +49,9 @@ export const LaserControlPanel: React.FC<Props> = ({
   onRealtime,
   onToggleTool,
   onRunJob,
+  onFrame,
   onStopJob,
-  onPowerTest,
+  onOpenMaterialTest,
   onReadProfile,
 }) => {
   const [jogStep, setJogStep] = useState(10);
@@ -86,6 +88,15 @@ export const LaserControlPanel: React.FC<Props> = ({
           </button>
           <button className="btn btn-danger" onClick={onStopJob} title="Stop øjeblikkeligt">
             <Square size={14} /> Stop
+          </button>
+        </div>
+
+        <div className="row">
+          <button className="btn" style={{ flex: 1 }} disabled={busy} onClick={() => onFrame(0)} title="Kør ramme uden laser">
+            Ramme (tør)
+          </button>
+          <button className="btn" style={{ flex: 1 }} disabled={busy} onClick={() => onFrame(1)} title="Kør ramme med 1% fokus-laser">
+            <Crosshair size={13} /> Ramme (1%)
           </button>
         </div>
 
@@ -210,8 +221,8 @@ export const LaserControlPanel: React.FC<Props> = ({
         </div>
 
         <div className="row">
-          <button className="btn" style={{ flex: 1 }} disabled={busy} onClick={onPowerTest}>
-            <Flame size={14} /> Effekttest
+          <button className="btn" style={{ flex: 1 }} disabled={busy} onClick={onOpenMaterialTest}>
+            <Flame size={14} /> Materialetest
           </button>
           <button
             className="btn btn-danger"

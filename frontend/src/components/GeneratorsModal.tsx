@@ -1,0 +1,284 @@
+import React, { useState } from 'react';
+import { Box, Flame, Grid3X3, Play, Sparkles, X } from 'lucide-react';
+import {
+  BoxMakerParams,
+  MaterialTestParams,
+  createQuickShape,
+  generateFingerBox,
+  generateGridArray,
+  generateMaterialTestGcode,
+  generateMaterialTestShapes,
+} from '../generators';
+import { CadShape, LaserJobOptions } from '../types';
+
+type GenTab = 'mattest' | 'box' | 'array' | 'shapes';
+
+interface Props {
+  initialTab?: GenTab;
+  selectedShapes: CadShape[];
+  activeLayerId: number;
+  laserOptions: LaserJobOptions;
+  onAddShapes: (shapes: CadShape[], label: string) => void;
+  onRunMaterialTestGcode: (gcode: string) => void;
+  onClose: () => void;
+}
+
+export const GeneratorsModal: React.FC<Props> = ({
+  initialTab = 'mattest',
+  selectedShapes,
+  activeLayerId,
+  laserOptions,
+  onAddShapes,
+  onRunMaterialTestGcode,
+  onClose,
+}) => {
+  const [tab, setTab] = useState<GenTab>(initialTab);
+
+  const [mt, setMt] = useState<MaterialTestParams>({
+    rows: 5,
+    cols: 5,
+    minSpeed: 500,
+    maxSpeed: 4000,
+    minPower: 15,
+    maxPower: 95,
+    cellSize: 10,
+    gap: 3,
+    mode: 'fill',
+    lineInterval: 0.15,
+    cutBorder: true,
+    borderSpeed: 300,
+    borderPower: 90,
+    originX: 30,
+    originY: 30,
+  });
+
+  const [box, setBox] = useState<BoxMakerParams>({
+    width: 100,
+    depth: 80,
+    height: 50,
+    thickness: 3.0,
+    fingerWidth: 10,
+    kerf: 0.15,
+    includeLid: true,
+    layerId: activeLayerId,
+  });
+
+  const [arr, setArr] = useState({ rows: 3, cols: 4, gapX: 5, gapY: 5 });
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card" style={{ width: 'min(620px, 95vw)' }} onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <span className="row">
+            <Sparkles size={16} color="var(--accent)" />
+            Værksteds-generatorer
+          </span>
+          <button className="btn btn-icon btn-ghost" onClick={onClose}>
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="dock-tabs">
+          <button className={`dock-tab ${tab === 'mattest' ? 'active' : ''}`} onClick={() => setTab('mattest')}>
+            <Flame size={13} /> Materialetest
+          </button>
+          <button className={`dock-tab ${tab === 'box' ? 'active' : ''}`} onClick={() => setTab('box')}>
+            <Box size={13} /> Box Maker
+          </button>
+          <button className={`dock-tab ${tab === 'array' ? 'active' : ''}`} onClick={() => setTab('array')}>
+            <Grid3X3 size={13} /> Array / Gitter
+          </button>
+          <button className={`dock-tab ${tab === 'shapes' ? 'active' : ''}`} onClick={() => setTab('shapes')}>
+            <Sparkles size={13} /> Hurtigformer
+          </button>
+        </div>
+
+        <div className="modal-body">
+          {tab === 'mattest' && (
+            <>
+              <div className="form-grid">
+                <div className="field">
+                  <label>Rækker (Hastighed)</label>
+                  <input type="number" min={1} max={10} value={mt.rows} onChange={(e) => setMt({ ...mt, rows: Number(e.target.value) || 5 })} />
+                </div>
+                <div className="field">
+                  <label>Kolonner (Effekt)</label>
+                  <input type="number" min={1} max={10} value={mt.cols} onChange={(e) => setMt({ ...mt, cols: Number(e.target.value) || 5 })} />
+                </div>
+                <div className="field">
+                  <label>Min / Max hastighed (mm/min)</label>
+                  <div className="row">
+                    <input type="number" value={mt.minSpeed} onChange={(e) => setMt({ ...mt, minSpeed: Number(e.target.value) || 200 })} />
+                    <input type="number" value={mt.maxSpeed} onChange={(e) => setMt({ ...mt, maxSpeed: Number(e.target.value) || 4000 })} />
+                  </div>
+                </div>
+                <div className="field">
+                  <label>Min / Max effekt (%)</label>
+                  <div className="row">
+                    <input type="number" value={mt.minPower} onChange={(e) => setMt({ ...mt, minPower: Number(e.target.value) || 10 })} />
+                    <input type="number" value={mt.maxPower} onChange={(e) => setMt({ ...mt, maxPower: Number(e.target.value) || 95 })} />
+                  </div>
+                </div>
+                <div className="field">
+                  <label>Feltstørrelse / Afstand (mm)</label>
+                  <div className="row">
+                    <input type="number" value={mt.cellSize} onChange={(e) => setMt({ ...mt, cellSize: Number(e.target.value) || 10 })} />
+                    <input type="number" value={mt.gap} onChange={(e) => setMt({ ...mt, gap: Number(e.target.value) || 3 })} />
+                  </div>
+                </div>
+                <div className="field">
+                  <label>Tilstand</label>
+                  <select value={mt.mode} onChange={(e) => setMt({ ...mt, mode: e.target.value as 'line' | 'fill' })}>
+                    <option value="fill">Fill (Gravering)</option>
+                    <option value="line">Line (Skæring)</option>
+                  </select>
+                </div>
+              </div>
+
+              <label className="row" style={{ cursor: 'pointer', fontSize: 12 }}>
+                <input type="checkbox" checked={mt.cutBorder} onChange={(e) => setMt({ ...mt, cutBorder: e.target.checked })} />
+                Skær udvendig ramme omkring testkortet ({mt.borderSpeed} mm/min @ {mt.borderPower}%)
+              </label>
+
+              <div className="row-between" style={{ paddingTop: 6 }}>
+                <button
+                  className="btn"
+                  onClick={() => {
+                    onAddShapes(generateMaterialTestShapes(mt), `Materialetest (${mt.rows}×${mt.cols})`);
+                    onClose();
+                  }}
+                >
+                  Indsæt på arbejdsflade
+                </button>
+                <button
+                  className="btn btn-primary"
+                  onClick={() => {
+                    const gcode = generateMaterialTestGcode(mt, laserOptions);
+                    onRunMaterialTestGcode(gcode);
+                    onClose();
+                  }}
+                >
+                  <Play size={14} /> Kør testkort på laser
+                </button>
+              </div>
+            </>
+          )}
+
+          {tab === 'box' && (
+            <>
+              <div className="form-grid">
+                <div className="field">
+                  <label>Bredde (mm)</label>
+                  <input type="number" min={20} max={600} value={box.width} onChange={(e) => setBox({ ...box, width: Number(e.target.value) || 100 })} />
+                </div>
+                <div className="field">
+                  <label>Dybde (mm)</label>
+                  <input type="number" min={20} max={400} value={box.depth} onChange={(e) => setBox({ ...box, depth: Number(e.target.value) || 80 })} />
+                </div>
+                <div className="field">
+                  <label>Højde (mm)</label>
+                  <input type="number" min={15} max={400} value={box.height} onChange={(e) => setBox({ ...box, height: Number(e.target.value) || 50 })} />
+                </div>
+                <div className="field">
+                  <label>Materialetykkelse (mm)</label>
+                  <input type="number" step={0.1} min={1} max={12} value={box.thickness} onChange={(e) => setBox({ ...box, thickness: Number(e.target.value) || 3 })} />
+                </div>
+                <div className="field">
+                  <label>Fingerbredde (mm)</label>
+                  <input type="number" min={4} max={40} value={box.fingerWidth} onChange={(e) => setBox({ ...box, fingerWidth: Number(e.target.value) || 10 })} />
+                </div>
+                <div className="field">
+                  <label>Kerf (mm)</label>
+                  <input type="number" step={0.02} min={0} max={1} value={box.kerf} onChange={(e) => setBox({ ...box, kerf: Number(e.target.value) || 0.15 })} />
+                </div>
+              </div>
+              <label className="row" style={{ cursor: 'pointer', fontSize: 12 }}>
+                <input type="checkbox" checked={box.includeLid} onChange={(e) => setBox({ ...box, includeLid: e.target.checked })} />
+                Inkludér låg (6 sider i stedet for åben kasse med 5 sider)
+              </label>
+              <div className="row" style={{ justifyContent: 'flex-end' }}>
+                <button
+                  className="btn btn-primary"
+                  onClick={() => {
+                    onAddShapes(
+                      generateFingerBox({ ...box, layerId: activeLayerId }),
+                      `Fingersamlet kasse ${box.width}×${box.depth}×${box.height} mm`
+                    );
+                    onClose();
+                  }}
+                >
+                  <Box size={14} /> Generér kassesider på canvas
+                </button>
+              </div>
+            </>
+          )}
+
+          {tab === 'array' && (
+            <>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                Valgte objekter: <strong>{selectedShapes.length}</strong> (vælg mindst ét objekt på arbejdsfladen).
+              </div>
+              <div className="form-grid">
+                <div className="field">
+                  <label>Rækker</label>
+                  <input type="number" min={1} max={30} value={arr.rows} onChange={(e) => setArr({ ...arr, rows: Math.max(1, Number(e.target.value) || 1) })} />
+                </div>
+                <div className="field">
+                  <label>Kolonner</label>
+                  <input type="number" min={1} max={30} value={arr.cols} onChange={(e) => setArr({ ...arr, cols: Math.max(1, Number(e.target.value) || 1) })} />
+                </div>
+                <div className="field">
+                  <label>X-mellemrum (mm)</label>
+                  <input type="number" step={0.5} value={arr.gapX} onChange={(e) => setArr({ ...arr, gapX: Number(e.target.value) || 0 })} />
+                </div>
+                <div className="field">
+                  <label>Y-mellemrum (mm)</label>
+                  <input type="number" step={0.5} value={arr.gapY} onChange={(e) => setArr({ ...arr, gapY: Number(e.target.value) || 0 })} />
+                </div>
+              </div>
+              <div className="row" style={{ justifyContent: 'flex-end' }}>
+                <button
+                  className="btn btn-primary"
+                  disabled={selectedShapes.length === 0}
+                  onClick={() => {
+                    const created = generateGridArray(selectedShapes, arr.rows, arr.cols, arr.gapX, arr.gapY);
+                    onAddShapes(created, `Array ${arr.rows}×${arr.cols} (${created.length} kopier)`);
+                    onClose();
+                  }}
+                >
+                  <Grid3X3 size={14} /> Opret gitter-kopier
+                </button>
+              </div>
+            </>
+          )}
+
+          {tab === 'shapes' && (
+            <div className="form-grid">
+              {(
+                [
+                  ['keychain', 'Nøglering med hul (60×24 mm)'],
+                  ['star', '5-takket stjerne'],
+                  ['heart', 'Hjerte'],
+                  ['shield', 'Skjold / Emblem'],
+                  ['arrow', 'Retningspil'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  className="btn"
+                  style={{ height: 46, justifyContent: 'flex-start', padding: '0 14px' }}
+                  onClick={() => {
+                    onAddShapes(createQuickShape(id, 140, 120, activeLayerId), label);
+                    onClose();
+                  }}
+                >
+                  <Sparkles size={14} color="var(--accent)" /> {label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

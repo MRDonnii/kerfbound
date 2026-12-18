@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   CadShape,
+  CameraCalibration,
   LaserJobOptions,
   LaserView,
   LayerConfig,
@@ -9,6 +10,7 @@ import {
   ToolId,
   VinylConfig,
 } from '../types';
+import { getDitheredPreviewCanvas } from '../imaging';
 import {
   getOriginPoint,
   getSelectionBounds,
@@ -28,6 +30,7 @@ interface Props {
   activeLayerId: number;
   snapGrid: boolean;
   cameraOverlay: boolean;
+  cameraCalibration: CameraCalibration;
   laser: LaserView | null;
   laserOptions: LaserJobOptions;
   vinyl: VinylConfig;
@@ -50,6 +53,7 @@ export const CadCanvas: React.FC<Props> = ({
   activeLayerId,
   snapGrid,
   cameraOverlay,
+  cameraCalibration,
   laser,
   laserOptions,
   vinyl,
@@ -70,6 +74,7 @@ export const CadCanvas: React.FC<Props> = ({
   const [view, setView] = useState({ offsetX: 60, offsetY: 50, scale: 1.0 });
   const [cursorMm, setCursorMm] = useState<Point>({ x: 0, y: 0 });
   const [spaceHeld, setSpaceHeld] = useState(false);
+  const [imgRedrawNonce, setImgRedrawNonce] = useState(0);
 
   const dragRef = useRef<{
     kind:
@@ -554,11 +559,17 @@ export const CadCanvas: React.FC<Props> = ({
     ctx.fillStyle = mode === 'laser' ? '#10151e' : '#0e171c';
     ctx.fillRect(bx, by, bw, bh);
 
-    // Optional live camera overlay inside bed
+    // Optional live camera overlay inside bed (with calibration)
     if (cameraOverlay && mode === 'laser' && camImgRef.current) {
       ctx.save();
-      ctx.globalAlpha = 0.42;
-      ctx.drawImage(camImgRef.current, bx, by, bw, bh);
+      ctx.globalAlpha = cameraCalibration.opacity;
+      const cx = bx + (bedW / 2 + cameraCalibration.offsetX) * view.scale;
+      const cy = by + (bedH / 2 + cameraCalibration.offsetY) * view.scale;
+      const dw = bw * cameraCalibration.scaleX;
+      const dh = bh * cameraCalibration.scaleY;
+      ctx.translate(cx, cy);
+      ctx.scale(cameraCalibration.flipX ? -1 : 1, cameraCalibration.flipY ? -1 : 1);
+      ctx.drawImage(camImgRef.current, -dw / 2, -dh / 2, dw, dh);
       ctx.restore();
     }
 
@@ -595,7 +606,19 @@ export const CadCanvas: React.FC<Props> = ({
       const color = layer?.color || '#f8fafc';
       const isSelected = selectedIds.includes(s.id);
 
-      if (s.kind === 'text') {
+      if (s.kind === 'image') {
+        const tl = mmToScreen({ x: s.x, y: s.y });
+        const preview = getDitheredPreviewCanvas(s, () => setImgRedrawNonce((n) => n + 1));
+        if (preview) {
+          ctx.save();
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(preview, tl.x, tl.y, s.width * view.scale, s.height * view.scale);
+          ctx.restore();
+        }
+        ctx.strokeStyle = isSelected ? '#38bdf8' : 'rgba(148,163,184,0.35)';
+        ctx.lineWidth = isSelected ? 1.5 : 1;
+        ctx.strokeRect(tl.x, tl.y, s.width * view.scale, s.height * view.scale);
+      } else if (s.kind === 'text') {
         const p = mmToScreen({ x: s.x, y: s.y + s.fontSize * 0.85 });
         ctx.save();
         ctx.fillStyle = color;
@@ -782,6 +805,8 @@ export const CadCanvas: React.FC<Props> = ({
     laser,
     laserOptions,
     cameraOverlay,
+    cameraCalibration,
+    imgRedrawNonce,
   ]);
 
   return (

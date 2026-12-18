@@ -1,12 +1,14 @@
 import {
   Bounds,
   CadShape,
+  ImageShape,
   LaserJobOptions,
   LayerConfig,
   OriginAnchor,
   PathShape,
   Point,
 } from './types';
+import { ditherToGrayscaleGrid, getLoadedImage } from './imaging';
 
 export function uid(): string {
   return Math.random().toString(36).slice(2, 10);
@@ -50,6 +52,8 @@ export function getRawCenter(shape: CadShape): Point {
       const w = Math.max(shape.fontSize * 0.6, shape.text.length * shape.fontSize * 0.62);
       return { x: shape.x + w / 2, y: shape.y + shape.fontSize / 2 };
     }
+    case 'image':
+      return { x: shape.x + shape.width / 2, y: shape.y + shape.height / 2 };
   }
 }
 
@@ -134,6 +138,18 @@ export function shapeToPolylines(shape: CadShape): { points: Point[]; closed: bo
         },
       ];
     }
+    case 'image':
+      return [
+        {
+          points: rot([
+            { x: shape.x, y: shape.y },
+            { x: shape.x + shape.width, y: shape.y },
+            { x: shape.x + shape.width, y: shape.y + shape.height },
+            { x: shape.x, y: shape.y + shape.height },
+          ]),
+          closed: true,
+        },
+      ];
   }
 }
 
@@ -178,6 +194,8 @@ export function moveShape(shape: CadShape, dx: number, dy: number): CadShape {
     case 'path':
       return { ...shape, points: shape.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
     case 'text':
+      return { ...shape, x: shape.x + dx, y: shape.y + dy };
+    case 'image':
       return { ...shape, x: shape.x + dx, y: shape.y + dy };
   }
 }
@@ -236,6 +254,14 @@ export function scaleShapeFromBounds(
         y: mapY(shape.y),
         fontSize: Math.max(2, shape.fontSize * sy),
       };
+    case 'image':
+      return {
+        ...shape,
+        x: mapX(shape.x),
+        y: mapY(shape.y),
+        width: Math.max(2, shape.width * sx),
+        height: Math.max(2, shape.height * sy),
+      };
   }
 }
 
@@ -261,6 +287,13 @@ export function mirrorShape(shape: CadShape, axis: 'h' | 'v', pivot: Point): Cad
       return { ...shape, points: shape.points.map((p) => ({ x: fx(p.x), y: fy(p.y) })), rotation: rot };
     case 'text':
       return { ...shape, x: fx(shape.x), y: fy(shape.y), rotation: rot };
+    case 'image':
+      return {
+        ...shape,
+        x: axis === 'h' ? pivot.x * 2 - (shape.x + shape.width) : shape.x,
+        y: axis === 'v' ? pivot.y * 2 - (shape.y + shape.height) : shape.y,
+        rotation: rot,
+      };
   }
 }
 
@@ -695,6 +728,184 @@ export function getOriginPoint(bounds: Bounds, anchor: OriginAnchor): Point {
   return { x, y };
 }
 
+function emitRasterImage(
+  shape: ImageShape,
+  layer: LayerConfig,
+  options: LaserJobOptions,
+  toMachine: (p: Point) => Point,
+  lines: string[],
+  segments: PreviewSegment[],
+  state: { cur: Point; cutDist: number; travelDist: number; estSec: number }
+) {
+  const img = getLoadedImage(shape.dataUrl);
+  if (!img) return;
+  const dpi = Math.max(50, Math.min(318, shape.dpi || 200));
+  const stepMm = 25.4 / dpi;
+  const cols = Math.max(4, Math.round(shape.width / stepMm));
+  const rows = Math.max(4, Math.round(shape.height / stepMm));
+  const grid = ditherToGrayscaleGrid(img, cols, rows, shape);
+
+  const speed = Math.max(100, layer.speed);
+  const maxS = Math.round((layer.power / 100) * options.maxS);
+  const overscanMm = Math.max(0, (shape.width * (layer.overscan || 0)) / 100);
+  const laserCmd = options.useM4 ? 'M4' : 'M3';
+  const fmt = (n: number) => n.toFixed(3);
+
+  lines.push(`; Raster billede: ${shape.name} (${cols}x${rows} px @ ${dpi} DPI, ${shape.dither})`);
+
+  for (let r = 0; r < rows; r++) {
+    // Trim blank margins on this scanline
+    let first = -1;
+    let last = -1;
+    for (let c = 0; c < cols; c++) {
+      if (grid[r * cols + c] > 4) {
+        if (first === -1) first = c;
+        last = c;
+      }
+    }
+    if (first === -1) continue;
+
+    const rtl = r % 2 === 1;
+    const y = shape.y + (r + 0.5) * stepMm;
+    const xStart = shape.x + (rtl ? (last + 1) * stepMm : first * stepMm);
+    const xLead = rtl ? xStart + overscanMm : xStart - overscanMm;
+    const pLead = { x: xLead, y };
+    const mLead = toMachine(pLead);
+
+    state.travelDist += Math.hypot(pLead.x - state.cur.x, pLead.y - state.cur.y);
+    state.estSec += (Math.hypot(pLead.x - state.cur.x, pLead.y - state.cur.y) / 6000) * 60;
+    lines.push(`G0 X${fmt(mLead.x)} Y${fmt(mLead.y)}`);
+    lines.push(`${laserCmd} S0`);
+    state.cur = pLead;
+
+    // Emit contiguous runs of identical power along the row
+    let c = rtl ? last : first;
+    const stepC = rtl ? -1 : 1;
+    const endC = rtl ? first - 1 : last + 1;
+
+    while (c !== endC) {
+      const dark = grid[r * cols + c];
+      const s = dark <= 4 ? 0 : Math.max(1, Math.round((dark / 255) * maxS));
+      let runEnd = c + stepC;
+      while (runEnd !== endC) {
+        const d2 = grid[r * cols + runEnd];
+        const s2 = d2 <= 4 ? 0 : Math.max(1, Math.round((d2 / 255) * maxS));
+        if (Math.abs(s2 - s) > 12) break;
+        runEnd += stepC;
+      }
+      const xTo = shape.x + (rtl ? (runEnd + 1) * stepMm : runEnd * stepMm);
+      const pTo = { x: xTo, y };
+      const mTo = toMachine(pTo);
+      const dist = Math.abs(pTo.x - state.cur.x);
+      if (s > 0) state.cutDist += dist;
+      else state.travelDist += dist;
+      state.estSec += (dist / speed) * 60;
+      if (r % 3 === 0 && s > 0) {
+        segments.push({
+          from: { ...state.cur },
+          to: pTo,
+          cut: true,
+          color: layer.color,
+          speed,
+          power: (s / options.maxS) * 100,
+        });
+      }
+      lines.push(`G1 X${fmt(mTo.x)} S${s} F${Math.round(speed)}`);
+      state.cur = pTo;
+      c = runEnd;
+    }
+
+    if (overscanMm > 0) {
+      const xTrail = rtl ? state.cur.x - overscanMm : state.cur.x + overscanMm;
+      const mTrail = toMachine({ x: xTrail, y });
+      lines.push(`G1 X${fmt(mTrail.x)} S0 F${Math.round(speed)}`);
+      state.cur = { x: xTrail, y };
+    }
+    lines.push('M5 S0');
+  }
+}
+
+function emitLineWithTabs(
+  pts: Point[],
+  closed: boolean,
+  layer: LayerConfig,
+  sVal: number,
+  speed: number,
+  laserCmd: string,
+  toMachine: (p: Point) => Point,
+  lines: string[],
+  segments: PreviewSegment[],
+  state: { cur: Point; cutDist: number; travelDist: number; estSec: number }
+) {
+  const fmt = (n: number) => n.toFixed(3);
+  const loopPts = closed ? [...pts, pts[0]] : pts;
+  const first = loopPts[0];
+  const mFirst = toMachine(first);
+  const dTravel = Math.hypot(first.x - state.cur.x, first.y - state.cur.y);
+  state.travelDist += dTravel;
+  state.estSec += (dTravel / 6000) * 60;
+  segments.push({ from: { ...state.cur }, to: first, cut: false, color: layer.color, speed: 6000, power: 0 });
+  lines.push(`G0 X${fmt(mFirst.x)} Y${fmt(mFirst.y)}`);
+
+  const useTabs = layer.tabsEnabled && layer.tabSpacing > 2 && layer.tabSize > 0.1;
+  let distAcc = 0;
+  let prev = first;
+
+  if (!useTabs) {
+    lines.push(`${laserCmd} S${sVal}`);
+    for (let i = 1; i < loopPts.length; i++) {
+      const p = loopPts[i];
+      const mp = toMachine(p);
+      const d = Math.hypot(p.x - prev.x, p.y - prev.y);
+      state.cutDist += d;
+      state.estSec += (d / speed) * 60;
+      segments.push({ from: prev, to: p, cut: true, color: layer.color, speed, power: layer.power });
+      lines.push(`G1 X${fmt(mp.x)} Y${fmt(mp.y)} F${Math.round(speed)}`);
+      prev = p;
+    }
+    lines.push('M5 S0');
+    state.cur = prev;
+    return;
+  }
+
+  // With Tabs/Bridges: periodically lift power to S0 for tabSize mm every tabSpacing mm
+  const cycle = layer.tabSpacing + layer.tabSize;
+  for (let i = 1; i < loopPts.length; i++) {
+    const p = loopPts[i];
+    const segLen = Math.hypot(p.x - prev.x, p.y - prev.y);
+    if (segLen < 0.001) continue;
+    let walked = 0;
+    while (walked < segLen - 0.001) {
+      const phase = (distAcc + walked) % cycle;
+      const inTab = phase >= layer.tabSpacing;
+      const remainInPhase = inTab ? cycle - phase : layer.tabSpacing - phase;
+      const step = Math.min(segLen - walked, Math.max(0.05, remainInPhase));
+      const t0 = walked / segLen;
+      const t1 = (walked + step) / segLen;
+      const p0 = { x: prev.x + (p.x - prev.x) * t0, y: prev.y + (p.y - prev.y) * t0 };
+      const p1 = { x: prev.x + (p.x - prev.x) * t1, y: prev.y + (p.y - prev.y) * t1 };
+      const m1 = toMachine(p1);
+      lines.push(inTab ? `G1 X${fmt(m1.x)} Y${fmt(m1.y)} S0 F${Math.round(speed)}` : `${laserCmd} S${sVal}\nG1 X${fmt(m1.x)} Y${fmt(m1.y)} F${Math.round(speed)}`);
+      segments.push({
+        from: p0,
+        to: p1,
+        cut: !inTab,
+        color: layer.color,
+        speed,
+        power: inTab ? 0 : layer.power,
+      });
+      if (!inTab) state.cutDist += step;
+      else state.travelDist += step;
+      state.estSec += (step / speed) * 60;
+      walked += step;
+    }
+    distAcc += segLen;
+    prev = p;
+  }
+  lines.push('M5 S0');
+  state.cur = prev;
+}
+
 export function generateLaserGcode(
   shapes: CadShape[],
   layers: Record<number, LayerConfig>,
@@ -725,18 +936,22 @@ export function generateLaserGcode(
     y: options.startFrom === 'absolute' ? options.bedHeight - p.y : -(p.y - origin.y),
   });
 
-  // Group shapes by layer id in order
   const layerIds = Array.from(new Set(visibleShapes.map((s) => s.layerId))).sort((a, b) => a - b);
-  let cur: Point = { x: 0, y: 0 };
-  let cutDist = 0;
-  let travelDist = 0;
-  let estSec = 0;
+  const state = { cur: { x: 0, y: 0 }, cutDist: 0, travelDist: 0, estSec: 0 };
   const laserCmd = options.useM4 ? 'M4' : 'M3';
 
   for (const lid of layerIds) {
     const layer = layers[lid];
     if (!layer || !layer.output) continue;
-    const layerShapes = visibleShapes.filter((s) => s.layerId === lid);
+    const rawShapes = visibleShapes.filter((s) => s.layerId === lid);
+
+    // Path optimization: smaller inner shapes first, then nearest-neighbor order
+    const sortedShapes = [...rawShapes].sort((a, b) => {
+      const ba = getShapeBounds(a);
+      const bb = getShapeBounds(b);
+      return ba.width * ba.height - bb.width * bb.height;
+    });
+
     const sVal = Math.round((layer.power / 100) * options.maxS);
     const speed = Math.max(10, layer.speed);
 
@@ -748,7 +963,12 @@ export function generateLaserGcode(
         lines.push(`G91\nG0 Z${fmt(-layer.zStep)}\nG90`);
       }
 
-      for (const shape of layerShapes) {
+      for (const shape of sortedShapes) {
+        if (shape.kind === 'image') {
+          emitRasterImage(shape, layer, options, toMachine, lines, segments, state);
+          continue;
+        }
+
         const polylines = shapeToPolylines(shape);
         for (const poly of polylines) {
           const pts =
@@ -757,47 +977,47 @@ export function generateLaserGcode(
 
           if (layer.mode === 'fill' && poly.closed) {
             const fillSegs = generateScanlineFill(pts, layer.lineInterval, layer.fillAngle);
+            const overscanMm = Math.max(0, (layer.overscan / 100) * 40);
             for (const [a, b] of fillSegs) {
+              const dx = b.x - a.x;
+              const dy = b.y - a.y;
+              const len = Math.hypot(dx, dy) || 1;
+              const ux = dx / len;
+              const uy = dy / len;
+              const leadIn = overscanMm > 0 ? { x: a.x - ux * overscanMm, y: a.y - uy * overscanMm } : a;
+              const leadOut = overscanMm > 0 ? { x: b.x + ux * overscanMm, y: b.y + uy * overscanMm } : b;
+
+              const mLeadIn = toMachine(leadIn);
               const ma = toMachine(a);
               const mb = toMachine(b);
-              const dTravel = Math.hypot(ma.x - cur.x, ma.y - cur.y);
-              travelDist += dTravel;
-              estSec += (dTravel / 6000) * 60;
-              segments.push({ from: { ...cur }, to: a, cut: false, color: layer.color, speed: 6000, power: 0 });
-              lines.push(`G0 X${fmt(ma.x)} Y${fmt(ma.y)}`);
+              const mLeadOut = toMachine(leadOut);
 
-              const dCut = Math.hypot(mb.x - ma.x, mb.y - ma.y);
-              cutDist += dCut;
-              estSec += (dCut / speed) * 60;
+              const dTravel = Math.hypot(leadIn.x - state.cur.x, leadIn.y - state.cur.y);
+              state.travelDist += dTravel;
+              state.estSec += (dTravel / 6000) * 60;
+              segments.push({ from: { ...state.cur }, to: leadIn, cut: false, color: layer.color, speed: 6000, power: 0 });
+              lines.push(`G0 X${fmt(mLeadIn.x)} Y${fmt(mLeadIn.y)}`);
+
+              if (overscanMm > 0) {
+                lines.push(`${laserCmd} S0`);
+                lines.push(`G1 X${fmt(ma.x)} Y${fmt(ma.y)} F${Math.round(speed)}`);
+              }
+
+              const dCut = Math.hypot(b.x - a.x, b.y - a.y);
+              state.cutDist += dCut;
+              state.estSec += (dCut / speed) * 60;
               segments.push({ from: a, to: b, cut: true, color: layer.color, speed, power: layer.power });
               lines.push(`${laserCmd} S${sVal}`);
               lines.push(`G1 X${fmt(mb.x)} Y${fmt(mb.y)} F${Math.round(speed)}`);
+
+              if (overscanMm > 0) {
+                lines.push(`G1 X${fmt(mLeadOut.x)} Y${fmt(mLeadOut.y)} S0 F${Math.round(speed)}`);
+              }
               lines.push('M5 S0');
-              cur = b;
+              state.cur = leadOut;
             }
           } else {
-            const first = pts[0];
-            const mFirst = toMachine(first);
-            const dTravel = Math.hypot(mFirst.x - cur.x, mFirst.y - cur.y);
-            travelDist += dTravel;
-            estSec += (dTravel / 6000) * 60;
-            segments.push({ from: { ...cur }, to: first, cut: false, color: layer.color, speed: 6000, power: 0 });
-            lines.push(`G0 X${fmt(mFirst.x)} Y${fmt(mFirst.y)}`);
-            lines.push(`${laserCmd} S${sVal}`);
-
-            let prev = first;
-            const loopPts = poly.closed ? [...pts.slice(1), pts[0]] : pts.slice(1);
-            for (const p of loopPts) {
-              const mp = toMachine(p);
-              const dCut = Math.hypot(p.x - prev.x, p.y - prev.y);
-              cutDist += dCut;
-              estSec += (dCut / speed) * 60;
-              segments.push({ from: prev, to: p, cut: true, color: layer.color, speed, power: layer.power });
-              lines.push(`G1 X${fmt(mp.x)} Y${fmt(mp.y)} F${Math.round(speed)}`);
-              prev = p;
-            }
-            lines.push('M5 S0');
-            cur = prev;
+            emitLineWithTabs(pts, poly.closed, layer, sVal, speed, laserCmd, toMachine, lines, segments, state);
           }
         }
       }
@@ -813,31 +1033,76 @@ export function generateLaserGcode(
   return {
     gcode: lines.join('\n'),
     segments,
-    estimatedSeconds: estSec,
-    cutDistanceMm: cutDist,
-    travelDistanceMm: travelDist,
+    estimatedSeconds: state.estSec,
+    cutDistanceMm: state.cutDist,
+    travelDistanceMm: state.travelDist,
   };
 }
 
-export function exportShapesToSvg(shapes: CadShape[], mirrorX: boolean): string {
-  const bounds = getSelectionBounds(shapes);
+export function generateFrameGcode(
+  shapes: CadShape[],
+  options: LaserJobOptions,
+  firePercent = 0
+): string {
+  const b = getSelectionBounds(shapes.filter((s) => !s.hidden));
+  if (!b) return '';
+  const fmt = (n: number) => n.toFixed(3);
+  const toMachine = (p: Point): Point => ({
+    x: p.x,
+    y: options.bedHeight - p.y,
+  });
+  const corners = [
+    toMachine({ x: b.minX, y: b.minY }),
+    toMachine({ x: b.maxX, y: b.minY }),
+    toMachine({ x: b.maxX, y: b.maxY }),
+    toMachine({ x: b.minX, y: b.maxY }),
+    toMachine({ x: b.minX, y: b.minY }),
+  ];
+  const sVal = firePercent > 0 ? Math.max(1, Math.round((Math.min(5, firePercent) / 100) * options.maxS)) : 0;
+  const lines = [
+    '; Kerfbound Frame',
+    'G21',
+    'G90',
+    'M5 S0',
+    `G0 X${fmt(corners[0].x)} Y${fmt(corners[0].y)}`,
+    sVal > 0 ? `M3 S${sVal}` : 'M5 S0',
+    ...corners.slice(1).map((c) => `G1 X${fmt(c.x)} Y${fmt(c.y)} F3000`),
+    'M5 S0',
+  ];
+  return lines.join('\n');
+}
+
+export function exportShapesToSvg(
+  shapes: CadShape[],
+  mirrorX: boolean,
+  weedingLines = false,
+  layerFilter: number | null = null
+): string {
+  const filtered = shapes.filter(
+    (s) => !s.hidden && s.kind !== 'image' && (layerFilter === null || s.layerId === layerFilter)
+  );
+  const bounds = getSelectionBounds(filtered);
   if (!bounds) return '<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm"></svg>';
   const w = Math.max(1, bounds.width);
   const h = Math.max(1, bounds.height);
   const pathEls: string[] = [];
-  for (const s of shapes) {
-    if (s.hidden) continue;
+  for (const s of filtered) {
     for (const poly of shapeToPolylines(s)) {
       if (poly.points.length < 2) continue;
-      const d = poly.points
-        .map((p, idx) => {
-          const x = mirrorX ? bounds.maxX - p.x : p.x - bounds.minX;
-          const y = p.y - bounds.minY;
-          return `${idx === 0 ? 'M' : 'L'}${x.toFixed(3)} ${y.toFixed(3)}`;
-        })
-        .join(' ') + (poly.closed ? ' Z' : '');
+      const d =
+        poly.points
+          .map((p, idx) => {
+            const x = mirrorX ? bounds.maxX - p.x : p.x - bounds.minX;
+            const y = p.y - bounds.minY;
+            return `${idx === 0 ? 'M' : 'L'}${x.toFixed(3)} ${y.toFixed(3)}`;
+          })
+          .join(' ') + (poly.closed ? ' Z' : '');
       pathEls.push(`<path d="${d}" fill="none" stroke="#000" stroke-width="0.2"/>`);
     }
+  }
+  if (weedingLines && h > 40) {
+    const midY = (h / 2).toFixed(3);
+    pathEls.push(`<path d="M0 ${midY} L${w.toFixed(3)} ${midY}" fill="none" stroke="#000" stroke-width="0.2"/>`);
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w.toFixed(3)}mm" height="${h.toFixed(3)}mm" viewBox="0 0 ${w.toFixed(3)} ${h.toFixed(3)}">${pathEls.join('')}</svg>`;
 }

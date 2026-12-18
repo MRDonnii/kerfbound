@@ -1,9 +1,13 @@
 import React from 'react';
-import { FlipHorizontal2, Play, Scissors, Square, Trash2 } from 'lucide-react';
-import { SystemStatus, VinylConfig } from '../types';
+import { FlipHorizontal2, Layers, Play, Scissors, Square, Trash2 } from 'lucide-react';
+import { CadShape, LayerConfig, SystemStatus, VinylConfig } from '../types';
+import { getSelectionBounds } from '../geometry';
 
 interface Props {
   config: VinylConfig;
+  shapes: CadShape[];
+  layers: Record<number, LayerConfig>;
+  usedLayerIds: Set<number>;
   status: SystemStatus | null;
   busy: boolean;
   onUpdate: (patch: Partial<VinylConfig>) => void;
@@ -17,6 +21,9 @@ const FOIL_PRESETS = ['305', '381', '500', '610', '762', '1000', '1220', '1350']
 
 export const VinylPanel: React.FC<Props> = ({
   config,
+  shapes,
+  layers,
+  usedLayerIds,
   status,
   busy,
   onUpdate,
@@ -25,11 +32,56 @@ export const VinylPanel: React.FC<Props> = ({
   onStopJob,
   onRemoveJob,
 }) => {
+  const activeShapes = shapes.filter(
+    (s) =>
+      !s.hidden &&
+      s.kind !== 'image' &&
+      (config.layerFilter == null || s.layerId === config.layerFilter)
+  );
+  const b = getSelectionBounds(activeShapes);
+  const totalW = b ? b.width * config.columns + Math.max(0, config.columns - 1) * config.spacing + config.weed * 2 : 0;
+  const rows = Math.ceil(config.copies / Math.max(1, config.columns));
+  const totalH = b ? b.height * rows + Math.max(0, rows - 1) * config.spacing + config.weed * 2 : 0;
+  const sqm = (totalW * totalH) / 1_000_000;
+  const pricePerSqm = config.foilPricePerSqm ?? 65;
+
   return (
     <>
       <div className="card">
         <div className="card-title">
+          <span>Folieforbrug (Estimat)</span>
+          <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent)' }}>
+            {activeShapes.length} vektorer
+          </span>
+        </div>
+        <div className="row-between" style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>
+          <span>Mål: <strong>{(totalW / 10).toFixed(1)} × {(totalH / 10).toFixed(1)} cm</strong></span>
+          <span><strong>{sqm.toFixed(3)} m²</strong> (~{(sqm * pricePerSqm).toFixed(1)} kr)</span>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-title">
           <span>Megacut · Folie &amp; Skæreopsætning</span>
+        </div>
+
+        <div className="field">
+          <label className="row"><Layers size={11} /> Skær foliefarve / lag</label>
+          <select
+            value={config.layerFilter === null || config.layerFilter === undefined ? '' : String(config.layerFilter)}
+            onChange={(e) =>
+              onUpdate({ layerFilter: e.target.value === '' ? null : Number(e.target.value) })
+            }
+          >
+            <option value="">Alle synlige lag samlet</option>
+            {Array.from(usedLayerIds)
+              .sort((a, b) => a - b)
+              .map((id) => (
+                <option key={id} value={id}>
+                  Kun {layers[id]?.code} · {layers[id]?.name}
+                </option>
+              ))}
+          </select>
         </div>
 
         <div className="form-grid">
@@ -125,6 +177,14 @@ export const VinylPanel: React.FC<Props> = ({
           <label className="row" style={{ cursor: 'pointer', fontSize: 12 }}>
             <input
               type="checkbox"
+              checked={Boolean(config.weedingLines)}
+              onChange={(e) => onUpdate({ weedingLines: e.target.checked })}
+            />
+            Tilføj vandret afpilningslinje (nemmere afpilning)
+          </label>
+          <label className="row" style={{ cursor: 'pointer', fontSize: 12 }}>
+            <input
+              type="checkbox"
               checked={config.insideFirst}
               onChange={(e) => onUpdate({ insideFirst: e.target.checked })}
             />
@@ -140,7 +200,7 @@ export const VinylPanel: React.FC<Props> = ({
           </label>
         </div>
 
-        <button className="btn btn-primary" disabled={busy} onClick={onSendToQueue} style={{ marginTop: 4 }}>
+        <button className="btn btn-primary" disabled={busy || activeShapes.length === 0} onClick={onSendToQueue} style={{ marginTop: 4 }}>
           <Scissors size={14} /> Læg i skærekø
         </button>
       </div>

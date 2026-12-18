@@ -5,10 +5,12 @@ import {
   FilePlus,
   Flame,
   FolderOpen,
+  ImagePlus,
   Network,
   Play,
   Save,
   Scissors,
+  Sparkles,
   Upload,
 } from 'lucide-react';
 import { LaserView, MachineMode, NetworkInfo, SystemStatus } from '../types';
@@ -21,6 +23,8 @@ interface Props {
   onOpenProject: (file: File) => void;
   onSaveProject: () => void;
   onImportSvg: (file: File) => void;
+  onImportImage: (file: File) => void;
+  onOpenGenerators: () => void;
   onExportGcode: () => void;
   onOpenPreview: () => void;
   cameraOverlay: boolean;
@@ -40,6 +44,8 @@ export const TopBar: React.FC<Props> = ({
   onOpenProject,
   onSaveProject,
   onImportSvg,
+  onImportImage,
+  onOpenGenerators,
   onExportGcode,
   onOpenPreview,
   cameraOverlay,
@@ -52,6 +58,7 @@ export const TopBar: React.FC<Props> = ({
 }) => {
   const projectInputRef = useRef<HTMLInputElement>(null);
   const svgInputRef = useRef<HTMLInputElement>(null);
+  const imgInputRef = useRef<HTMLInputElement>(null);
 
   return (
     <header className="topbar">
@@ -101,7 +108,21 @@ export const TopBar: React.FC<Props> = ({
           onClick={() => svgInputRef.current?.click()}
           title="Importér SVG-tegning"
         >
-          <Upload size={14} /> Importér SVG
+          <Upload size={14} /> SVG
+        </button>
+        <button
+          className="btn"
+          onClick={() => imgInputRef.current?.click()}
+          title="Importér billede (PNG/JPG/WebP) til raster-gravering eller Image Trace"
+        >
+          <ImagePlus size={14} /> Billede
+        </button>
+        <button
+          className="btn"
+          onClick={onOpenGenerators}
+          title="Materialetest, Box Maker, Array-kopiering & Hurtigformer"
+        >
+          <Sparkles size={14} color="var(--accent)" /> Værktøjer
         </button>
 
         <input
@@ -123,6 +144,17 @@ export const TopBar: React.FC<Props> = ({
           onChange={(e) => {
             const f = e.target.files?.[0];
             if (f) onImportSvg(f);
+            e.target.value = '';
+          }}
+        />
+        <input
+          ref={imgInputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/bmp"
+          hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) onImportImage(f);
             e.target.value = '';
           }}
         />

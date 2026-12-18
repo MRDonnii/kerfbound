@@ -1,0 +1,137 @@
+import React, { useState } from 'react';
+import { Camera, Eye, RefreshCw, RotateCcw } from 'lucide-react';
+import { CameraCalibration } from '../types';
+
+interface Props {
+  overlayEnabled: boolean;
+  calibration: CameraCalibration;
+  onToggleOverlay: () => void;
+  onUpdateCalibration: (patch: Partial<CameraCalibration>) => void;
+  onResetCalibration: () => void;
+}
+
+export const CameraPanel: React.FC<Props> = ({
+  overlayEnabled,
+  calibration,
+  onToggleOverlay,
+  onUpdateCalibration,
+  onResetCalibration,
+}) => {
+  const [nonce, setNonce] = useState(Date.now());
+
+  return (
+    <>
+      <div className="card">
+        <div className="card-title">
+          <span className="row"><Camera size={13} /> Live Laser-kamera</span>
+          <button className="btn btn-icon btn-ghost" onClick={() => setNonce(Date.now())} title="Opdatér billede">
+            <RefreshCw size={13} />
+          </button>
+        </div>
+
+        <img
+          src={`/api/laser/camera?ts=${nonce}`}
+          alt="Laser-kamera"
+          style={{
+            width: '100%',
+            aspectRatio: '16 / 9',
+            objectFit: 'cover',
+            borderRadius: 6,
+            background: '#080a0f',
+            border: '1px solid var(--border)',
+          }}
+        />
+
+        <button
+          className={`btn ${overlayEnabled ? 'btn-primary' : ''}`}
+          onClick={onToggleOverlay}
+        >
+          <Eye size={14} /> {overlayEnabled ? 'Overlay aktivt på arbejdsfladen' : 'Vis som overlay på arbejdsfladen'}
+        </button>
+      </div>
+
+      <div className="card">
+        <div className="card-title">
+          <span>Overlay-kalibrering (mm)</span>
+          <button className="btn btn-ghost" style={{ padding: '2px 6px', fontSize: 11 }} onClick={onResetCalibration}>
+            <RotateCcw size={11} /> Nulstil
+          </button>
+        </div>
+
+        <div className="field">
+          <label>Gennemsigtighed: {Math.round(calibration.opacity * 100)}%</label>
+          <input
+            type="range"
+            min={0.1}
+            max={0.95}
+            step={0.05}
+            value={calibration.opacity}
+            onChange={(e) => onUpdateCalibration({ opacity: Number(e.target.value) })}
+          />
+        </div>
+
+        <div className="form-grid">
+          <div className="field">
+            <label>X-forskydning (mm)</label>
+            <input
+              type="number"
+              step={1}
+              value={calibration.offsetX}
+              onChange={(e) => onUpdateCalibration({ offsetX: Number(e.target.value) || 0 })}
+            />
+          </div>
+          <div className="field">
+            <label>Y-forskydning (mm)</label>
+            <input
+              type="number"
+              step={1}
+              value={calibration.offsetY}
+              onChange={(e) => onUpdateCalibration({ offsetY: Number(e.target.value) || 0 })}
+            />
+          </div>
+          <div className="field">
+            <label>X-skala ({calibration.scaleX.toFixed(2)})</label>
+            <input
+              type="number"
+              step={0.01}
+              min={0.5}
+              max={1.5}
+              value={calibration.scaleX}
+              onChange={(e) => onUpdateCalibration({ scaleX: Number(e.target.value) || 1 })}
+            />
+          </div>
+          <div className="field">
+            <label>Y-skala ({calibration.scaleY.toFixed(2)})</label>
+            <input
+              type="number"
+              step={0.01}
+              min={0.5}
+              max={1.5}
+              value={calibration.scaleY}
+              onChange={(e) => onUpdateCalibration({ scaleY: Number(e.target.value) || 1 })}
+            />
+          </div>
+        </div>
+
+        <div className="row-between">
+          <label className="row" style={{ cursor: 'pointer', fontSize: 12 }}>
+            <input
+              type="checkbox"
+              checked={calibration.flipX}
+              onChange={(e) => onUpdateCalibration({ flipX: e.target.checked })}
+            />
+            Spejl vandret
+          </label>
+          <label className="row" style={{ cursor: 'pointer', fontSize: 12 }}>
+            <input
+              type="checkbox"
+              checked={calibration.flipY}
+              onChange={(e) => onUpdateCalibration({ flipY: e.target.checked })}
+            />
+            Spejl lodret
+          </label>
+        </div>
+      </div>
+    </>
+  );
+};

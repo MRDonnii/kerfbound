@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Flame, Layers, Scissors, Terminal } from 'lucide-react';
+import { BookOpen, Camera, Flame, Layers, Scissors, Terminal } from 'lucide-react';
 import { api } from './api';
 import {
   DEFAULT_LASER_OPTIONS,
@@ -12,6 +12,7 @@ import {
   createOffsetShape,
   createWeldShape,
   exportShapesToSvg,
+  generateFrameGcode,
   generateLaserGcode,
   getSelectionBounds,
   mirrorShape,
@@ -20,8 +21,11 @@ import {
   scaleShapeFromBounds,
   uid,
 } from './geometry';
+import { loadImageAsync } from './imaging';
 import {
   CadShape,
+  CameraCalibration,
+  ImageShape,
   KerfboundProject,
   LaserJobOptions,
   LaserView,
@@ -45,8 +49,23 @@ import { ConsoleEntry, ConsolePanel } from './components/ConsolePanel';
 import { VinylPanel } from './components/VinylPanel';
 import { PreviewModal } from './components/PreviewModal';
 import { NetworkModal } from './components/NetworkModal';
+import { ShapePropertiesCard } from './components/ShapePropertiesCard';
+import { LibraryPanel } from './components/LibraryPanel';
+import { CameraPanel } from './components/CameraPanel';
+import { GeneratorsModal } from './components/GeneratorsModal';
+import { ImageTraceModal } from './components/ImageTraceModal';
 
-type RightTab = 'layers' | 'laser' | 'console';
+type RightTab = 'layers' | 'laser' | 'library' | 'camera' | 'console';
+
+const DEFAULT_CAM_CAL: CameraCalibration = {
+  opacity: 0.45,
+  offsetX: 0,
+  offsetY: 0,
+  scaleX: 1,
+  scaleY: 1,
+  flipX: false,
+  flipY: false,
+};
 
 export const App: React.FC = () => {
   const [version, setVersion] = useState('2.0.0');
@@ -103,6 +122,16 @@ export const App: React.FC = () => {
   const [tools, setTools] = useState<ToolsStatus | null>(null);
   const [network, setNetwork] = useState<NetworkInfo | null>(null);
   const [networkOpen, setNetworkOpen] = useState(false);
+  const [generatorsOpen, setGeneratorsOpen] = useState(false);
+  const [traceTarget, setTraceTarget] = useState<ImageShape | null>(null);
+  const [cameraCalibration, setCameraCalibration] = useState<CameraCalibration>(() => {
+    try {
+      const saved = localStorage.getItem('kerfbound-cam-cal');
+      return saved ? { ...DEFAULT_CAM_CAL, ...JSON.parse(saved) } : DEFAULT_CAM_CAL;
+    } catch {
+      return DEFAULT_CAM_CAL;
+    }
+  });
   const [busy, setBusy] = useState(false);
   const [consoleLog, setConsoleLog] = useState<ConsoleEntry[]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -410,6 +439,60 @@ export const App: React.FC = () => {
     notify(`Importerede ${imported.length} objekt(er) fra ${file.name}`);
   };
 
+  const handleImportImage = async (file: File) => {
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result));
+        r.onerror = () => reject(new Error('Kunne ikke læse billedfil'));
+        r.readAsDataURL(file);
+      });
+      const img = await loadImageAsync(dataUrl);
+      const maxW = 140;
+      const aspect = img.naturalWidth / Math.max(1, img.naturalHeight);
+      const w = aspect >= 1 ? maxW : maxW * aspect;
+      const h = aspect >= 1 ? maxW / aspect : maxW;
+      const shape: ImageShape = {
+        id: uid(),
+        name: file.name,
+        kind: 'image',
+        layerId: activeLayerId,
+        rotation: 0,
+        x: 40,
+        y: 40,
+        width: w,
+        height: h,
+        dataUrl,
+        naturalWidth: img.naturalWidth,
+        naturalHeight: img.naturalHeight,
+        dither: 'jarvis',
+        dpi: 200,
+        contrast: 0,
+        brightness: 0,
+        gamma: 1.0,
+        invert: false,
+        threshold: 128,
+      };
+      commitShapes([...shapes, shape]);
+      setSelectedIds([shape.id]);
+      notify(`Importerede billede (${Math.round(w)}×${Math.round(h)} mm) — vælg Dither eller Spor → Vektor`);
+    } catch (err) {
+      notify((err as Error).message);
+    }
+  };
+
+  const updateCameraCal = (patch: Partial<CameraCalibration>) => {
+    setCameraCalibration((prev) => {
+      const next = { ...prev, ...patch };
+      try {
+        localStorage.setItem('kerfbound-cam-cal', JSON.stringify(next));
+      } catch {
+        // ignore storage quota
+      }
+      return next;
+    });
+  };
+
   // G-code generation & laser actions
   const gcodeResult = useMemo(
     () => generateLaserGcode(shapes, layers, laserOptions),
@@ -462,7 +545,12 @@ export const App: React.FC = () => {
   const handleSendVinyl = () =>
     withBusy(async () => {
       if (shapes.length === 0) throw new Error('Tegn eller importér noget først.');
-      const svg = exportShapesToSvg(shapes, vinylConfig.mirrorX);
+      const svg = exportShapesToSvg(
+        shapes,
+        vinylConfig.mirrorX,
+        Boolean(vinylConfig.weedingLines),
+        vinylConfig.layerFilter ?? null
+      );
       const design = await api.importDesign(svg, projectName);
       await api.addVinylJob({
         name: projectName,
@@ -498,6 +586,8 @@ export const App: React.FC = () => {
         onOpenProject={handleOpenProject}
         onSaveProject={handleSaveProject}
         onImportSvg={handleImportSvg}
+        onImportImage={handleImportImage}
+        onOpenGenerators={() => setGeneratorsOpen(true)}
         onExportGcode={handleExportGcode}
         onOpenPreview={() => setPreviewOpen(true)}
         cameraOverlay={cameraOverlay}
@@ -549,6 +639,7 @@ export const App: React.FC = () => {
             activeLayerId={activeLayerId}
             snapGrid={snapGrid}
             cameraOverlay={cameraOverlay}
+            cameraCalibration={cameraCalibration}
             laser={laser}
             laserOptions={laserOptions}
             vinyl={vinylConfig}
@@ -578,24 +669,55 @@ export const App: React.FC = () => {
                 <button
                   className={`dock-tab ${rightTab === 'layers' ? 'active' : ''}`}
                   onClick={() => setRightTab('layers')}
+                  title="Skære- og graveringslag"
                 >
-                  <Layers size={14} /> Lag
+                  <Layers size={13} /> Lag
                 </button>
                 <button
                   className={`dock-tab ${rightTab === 'laser' ? 'active' : ''}`}
                   onClick={() => setRightTab('laser')}
+                  title="Laser & maskinstyring"
                 >
-                  <Flame size={14} /> Laser &amp; Flyt
+                  <Flame size={13} /> Laser
+                </button>
+                <button
+                  className={`dock-tab ${rightTab === 'library' ? 'active' : ''}`}
+                  onClick={() => setRightTab('library')}
+                  title="Materialebibliotek"
+                >
+                  <BookOpen size={13} /> Bib.
+                </button>
+                <button
+                  className={`dock-tab ${rightTab === 'camera' ? 'active' : ''}`}
+                  onClick={() => setRightTab('camera')}
+                  title="Kamera & kalibrering"
+                >
+                  <Camera size={13} /> Kam
                 </button>
                 <button
                   className={`dock-tab ${rightTab === 'console' ? 'active' : ''}`}
                   onClick={() => setRightTab('console')}
+                  title="GRBL Konsol"
                 >
-                  <Terminal size={14} /> Konsol
+                  <Terminal size={13} /> GRBL
                 </button>
               </div>
 
               <div className="dock-scroll">
+                {selectedShapes.length === 1 && (
+                  <ShapePropertiesCard
+                    shape={selectedShapes[0]}
+                    onUpdate={(patch) =>
+                      commitShapes(
+                        shapes.map((s) =>
+                          s.id === selectedShapes[0].id ? ({ ...s, ...patch } as CadShape) : s
+                        )
+                      )
+                    }
+                    onOpenTrace={(img) => setTraceTarget(img)}
+                  />
+                )}
+
                 {rightTab === 'layers' && (
                   <CutsLayersPanel
                     layers={layers}
@@ -643,6 +765,15 @@ export const App: React.FC = () => {
                       })
                     }
                     onRunJob={handleRunLaserJob}
+                    onFrame={(firePct) =>
+                      withBusy(async () => {
+                        const gcode = generateFrameGcode(shapes, laserOptions, firePct);
+                        if (!gcode) throw new Error('Ingen objekter at indramme.');
+                        notify(firePct > 0 ? 'Kører fokus-ramme (1%)…' : 'Kører tør-ramme…');
+                        const res = await api.runLaserGcode(gcode);
+                        setLaser(res.laser);
+                      })
+                    }
                     onStopJob={() =>
                       withBusy(async () => {
                         await api.stopLaserFrame().catch(() => {});
@@ -650,20 +781,48 @@ export const App: React.FC = () => {
                         notify('Laser stoppet');
                       })
                     }
-                    onPowerTest={() =>
-                      withBusy(async () => {
-                        notify('Kører effekttest…');
-                        const res = await api.runPowerTest(1500);
-                        setLaser(res.laser);
-                        notify('Effekttest færdig');
-                      })
-                    }
+                    onOpenMaterialTest={() => setGeneratorsOpen(true)}
                     onReadProfile={() =>
                       withBusy(async () => {
                         setLaser(await api.readLaserProfile());
                         notify('GRBL-profil indlæst');
                       })
                     }
+                  />
+                )}
+                {rightTab === 'library' && (
+                  <LibraryPanel
+                    materials={materials}
+                    activeLayerCode={layers[activeLayerId]?.code || 'C00'}
+                    onApply={(preset) => {
+                      setLayers((prev) => ({
+                        ...prev,
+                        [activeLayerId]: {
+                          ...prev[activeLayerId],
+                          mode: preset.mode,
+                          speed: preset.speed,
+                          power: preset.power,
+                          passes: preset.passes,
+                          lineInterval: preset.lineInterval,
+                          airAssist: preset.airAssist,
+                          name: `${preset.material} ${preset.thickness}`,
+                        },
+                      }));
+                      notify(`Anvendte ${preset.material} på lag ${layers[activeLayerId]?.code}`);
+                    }}
+                    onSaveMaterials={(next) => {
+                      setMaterials(next);
+                      api.saveMaterials(next).then(() => notify('Materialebibliotek gemt på Pi')).catch(() => {});
+                    }}
+                  />
+                )}
+                {rightTab === 'camera' && (
+                  <CameraPanel
+                    overlayEnabled={cameraOverlay}
+                    calibration={cameraCalibration}
+                    onToggleOverlay={() => setCameraOverlay((v) => !v)}
+                    onUpdateCalibration={updateCameraCal}
+                    onResetCalibration={() => updateCameraCal(DEFAULT_CAM_CAL)}
                   />
                 )}
                 {rightTab === 'console' && (
@@ -683,8 +842,24 @@ export const App: React.FC = () => {
                 </button>
               </div>
               <div className="dock-scroll">
+                {selectedShapes.length === 1 && (
+                  <ShapePropertiesCard
+                    shape={selectedShapes[0]}
+                    onUpdate={(patch) =>
+                      commitShapes(
+                        shapes.map((s) =>
+                          s.id === selectedShapes[0].id ? ({ ...s, ...patch } as CadShape) : s
+                        )
+                      )
+                    }
+                    onOpenTrace={(img) => setTraceTarget(img)}
+                  />
+                )}
                 <VinylPanel
                   config={vinylConfig}
+                  shapes={shapes}
+                  layers={layers}
+                  usedLayerIds={usedLayerIds}
                   status={vinylStatus}
                   busy={busy}
                   onUpdate={(patch) => setVinylConfig((prev) => ({ ...prev, ...patch }))}
@@ -732,6 +907,42 @@ export const App: React.FC = () => {
           onRefresh={() => {
             api.getNetwork().then(setNetwork).catch(() => {});
           }}
+        />
+      )}
+
+      {generatorsOpen && (
+        <GeneratorsModal
+          selectedShapes={selectedShapes}
+          activeLayerId={activeLayerId}
+          laserOptions={laserOptions}
+          onAddShapes={(created, label) => {
+            commitShapes([...shapes, ...created]);
+            setSelectedIds(created.map((c) => c.id));
+            notify(`Oprettede: ${label}`);
+          }}
+          onRunMaterialTestGcode={(gcode) =>
+            withBusy(async () => {
+              notify('Kører Materialetest på laseren…');
+              const res = await api.runLaserGcode(gcode);
+              setLaser(res.laser);
+              notify(res.stopped ? 'Materialetest stoppet' : 'Materialetest færdig!');
+            })
+          }
+          onClose={() => setGeneratorsOpen(false)}
+        />
+      )}
+
+      {traceTarget && (
+        <ImageTraceModal
+          image={traceTarget}
+          layerId={activeLayerId}
+          onAccept={(paths, removeOriginal) => {
+            const base = removeOriginal ? shapes.filter((s) => s.id !== traceTarget.id) : shapes;
+            commitShapes([...base, ...paths]);
+            setSelectedIds(paths.map((p) => p.id));
+            notify(`Sporede ${paths.length} vektor-konturer fra billedet`);
+          }}
+          onClose={() => setTraceTarget(null)}
         />
       )}
 

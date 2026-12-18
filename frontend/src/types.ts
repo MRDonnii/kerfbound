@@ -12,6 +12,24 @@ export type ToolId =
 
 export type LayerMode = 'line' | 'fill' | 'offset-fill' | 'image';
 
+export type DitherMode =
+  | 'jarvis'
+  | 'stucki'
+  | 'atkinson'
+  | 'floyd'
+  | 'threshold'
+  | 'grayscale';
+
+export interface CameraCalibration {
+  opacity: number; // 0..1
+  offsetX: number; // mm
+  offsetY: number; // mm
+  scaleX: number; // 0.5..1.5
+  scaleY: number; // 0.5..1.5
+  flipX: boolean;
+  flipY: boolean;
+}
+
 export type StartFrom = 'absolute' | 'user-origin' | 'current';
 
 export type OriginAnchor =
@@ -91,13 +109,32 @@ export interface TextShape extends BaseShape {
   letterSpacing: number;
 }
 
+export interface ImageShape extends BaseShape {
+  kind: 'image';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  dataUrl: string;
+  naturalWidth: number;
+  naturalHeight: number;
+  dither: DitherMode;
+  dpi: number;
+  contrast: number; // -100..100
+  brightness: number; // -100..100
+  gamma: number; // 0.2..3.0
+  invert: boolean;
+  threshold: number; // 0..255
+}
+
 export type CadShape =
   | RectShape
   | EllipseShape
   | PolygonShape
   | LineShape
   | PathShape
-  | TextShape;
+  | TextShape
+  | ImageShape;
 
 export interface LayerConfig {
   id: number;
@@ -135,6 +172,9 @@ export interface VinylConfig {
   insideFirst: boolean;
   returnToOrigin: boolean;
   mirrorX: boolean;
+  weedingLines?: boolean;
+  layerFilter?: number | null;
+  foilPricePerSqm?: number;
 }
 
 export interface LaserJobOptions {
