@@ -14,6 +14,7 @@ interface Props {
   onApplyMultipleLayers?: (presets: Partial<LayerConfig>[]) => void;
   onApplyVinylPreset?: (patch: Partial<VinylConfig>) => void;
   onInsertText?: (text: string) => void;
+  onInsertBatchTexts?: (texts: string[]) => void;
   onInsertSvg?: (svg: string, label: string) => void;
   onOpenAiSettings: () => void;
 }
@@ -137,6 +138,7 @@ export const AiPanel: React.FC<Props> = ({
   onApplyMultipleLayers,
   onApplyVinylPreset,
   onInsertText,
+  onInsertBatchTexts,
   onInsertSvg,
   onOpenAiSettings,
 }) => {
@@ -409,21 +411,36 @@ export const AiPanel: React.FC<Props> = ({
       />
 
       {onInsertSvg && (
-        <button
-          type="button"
-          className="btn"
-          disabled={busy}
-          style={{ fontSize: 11, padding: '6px 8px', justifyContent: 'center' }}
-          onClick={() => {
-            const desc = window.prompt('Beskriv figuren du vil tegne (fx: hjerte med hul i toppen til nøglering):');
-            if (!desc?.trim()) return;
-            ask(
-              `Tegn en enkel, skæreklar sort-streg SVG-vektor for: "${desc.trim()}". Returnér KUN én ren \`\`\`svg\`\`\`-blok med viewBox="0 0 100 100", fill="none", stroke="#000", stroke-width="1". Ingen forklaring.`,
-            );
-          }}
-        >
-          <Sparkles size={13} /> Tegn figur med AI (SVG)
-        </button>
+        <div style={{ display: 'flex', gap: 6 }}>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            style={{ flex: 1, fontSize: 10.5, padding: '6px 6px', justifyContent: 'center' }}
+            onClick={() => {
+              const desc = window.prompt('Beskriv figuren du vil tegne (fx: hjerte med hul i toppen til nøglering):');
+              if (!desc?.trim()) return;
+              ask(
+                `Tegn en enkel, skæreklar sort-streg SVG-vektor for: "${desc.trim()}". Returnér KUN én ren \`\`\`svg\`\`\`-blok med viewBox="0 0 100 100", fill="none", stroke="#000", stroke-width="1". Ingen forklaring.`,
+              );
+            }}
+          >
+            <Sparkles size={12} /> Tegn figur (SVG)
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            style={{ flex: 1, fontSize: 10.5, padding: '6px 6px', justifyContent: 'center' }}
+            onClick={() => {
+              const err = window.prompt('Indsæt fejltekst, GRBL-alarm eller problem du vil have forklaret:');
+              if (!err?.trim()) return;
+              ask(`Forklar denne fejl/alarm på almindeligt dansk og giv 2-3 konkrete løsningstrin:\n"${err.trim()}"`);
+            }}
+          >
+            Forklar fejl
+          </button>
+        </div>
       )}
 
       <div
@@ -521,6 +538,26 @@ export const AiPanel: React.FC<Props> = ({
                       + Indsæt SVG
                     </button>
                   )}
+                  {m.role === 'assistant' && onInsertBatchTexts && (() => {
+                    const lines = m.text
+                      .replace(/```[\s\S]*?```/g, '')
+                      .split('\n')
+                      .filter((l) => /^[-*•\d]+[.)]?\s+/.test(l.trim()))
+                      .map((l) => l.trim().replace(/^[-*•\d]+[.)]?\s+/, '').replace(/^["']|["']$/g, '').trim())
+                      .filter((l) => l.length > 0 && l.length <= 45);
+                    if (lines.length < 2) return null;
+                    return (
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ fontSize: 9.5, padding: '2px 6px' }}
+                        title="Opret alle listepunkterne som separate tekster på canvas"
+                        onClick={() => onInsertBatchTexts(lines.slice(0, 12))}
+                      >
+                        + Opret {Math.min(lines.length, 12)} skilte
+                      </button>
+                    );
+                  })()}
                   {m.role === 'assistant' && onInsertText && (
                     <button
                       type="button"

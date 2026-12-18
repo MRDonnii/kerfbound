@@ -97,6 +97,10 @@ export const VinylPanel: React.FC<Props> = ({
   const [bladeMeters, setBladeMeters] = useState<number>(() => {
     try { return Number(localStorage.getItem('kerfbound.vinylMeters')) || 0; } catch { return 0; }
   });
+  const [foilStock, setFoilStock] = useState<{ id: string; name: string; widthMm: number; meters: number }[]>(() => {
+    try { return JSON.parse(localStorage.getItem('kerfbound.foilStock') || '[]'); } catch { return []; }
+  });
+  const [newStock, setNewStock] = useState({ name: '', widthMm: 610, meters: 2.5 });
 
   const activeShapes = shapes.filter((s) => !s.hidden && s.kind !== 'image');
   const b = getSelectionBounds(activeShapes);
@@ -305,6 +309,76 @@ export const VinylPanel: React.FC<Props> = ({
               >
                 Ny kniv (nulstil)
               </button>
+            </div>
+            <div style={{ borderTop: '1px solid var(--border)', paddingTop: 6, marginTop: 4, display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <div style={{ fontSize: 10.5, color: 'var(--text-muted)', fontWeight: 600 }}>Folie-lager ({foilStock.length} ruller)</div>
+              <div style={{ display: 'flex', gap: 4 }}>
+                <input
+                  type="text"
+                  value={newStock.name}
+                  onChange={(e) => setNewStock({ ...newStock, name: e.target.value })}
+                  placeholder="Fx Sort Oracal 651"
+                  style={{ flex: 1, minWidth: 0, fontSize: 10.5, padding: '3px 6px' }}
+                />
+                <input
+                  type="number"
+                  value={newStock.widthMm}
+                  onChange={(e) => setNewStock({ ...newStock, widthMm: Number(e.target.value) || 610 })}
+                  title="Bredde (mm)"
+                  style={{ width: 52, fontSize: 10.5, padding: '3px 4px' }}
+                />
+                <input
+                  type="number"
+                  step={0.1}
+                  value={newStock.meters}
+                  onChange={(e) => setNewStock({ ...newStock, meters: Number(e.target.value) || 0 })}
+                  title="Restlængde (m)"
+                  style={{ width: 46, fontSize: 10.5, padding: '3px 4px' }}
+                />
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ fontSize: 10.5, padding: '3px 7px' }}
+                  onClick={() => {
+                    if (!newStock.name.trim()) return;
+                    const next = [{ id: String(Date.now()), name: newStock.name.trim(), widthMm: newStock.widthMm, meters: newStock.meters }, ...foilStock];
+                    setFoilStock(next);
+                    try { localStorage.setItem('kerfbound.foilStock', JSON.stringify(next)); } catch { /* ignore */ }
+                    setNewStock({ name: '', widthMm: newStock.widthMm, meters: 2.5 });
+                  }}
+                >
+                  +
+                </button>
+              </div>
+              {foilStock.map((r) => (
+                <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 10.5, gap: 4 }}>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {r.name} · {r.widthMm} mm · {r.meters.toFixed(1)} m
+                  </span>
+                  <div style={{ display: 'flex', gap: 3 }}>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      style={{ fontSize: 10, padding: '1px 5px' }}
+                      onClick={() => onUpdate({ areaX: Math.min(config.machineWidth, r.widthMm), rollLengthCm: Math.round(r.meters * 100) })}
+                    >
+                      Brug
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      style={{ fontSize: 10, padding: '1px 4px', color: '#f87171' }}
+                      onClick={() => {
+                        const next = foilStock.filter((x) => x.id !== r.id);
+                        setFoilStock(next);
+                        try { localStorage.setItem('kerfbound.foilStock', JSON.stringify(next)); } catch { /* ignore */ }
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                </div>
+              ))}
             </div>
             <div className="row">
               <button

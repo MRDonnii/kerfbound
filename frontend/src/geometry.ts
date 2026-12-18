@@ -1254,9 +1254,21 @@ export function autoNestShapes(shapes: CadShape[], maxWidthMm: number, gapMm = 4
     }
   }
 
-  // Sort tallest first for optimal shelf packing
+  // Sort tallest first for optimal shelf packing, with optional 90° rotation to save roll height
   const measured = groups
-    .map((items) => ({ items, b: getSelectionBounds(items) }))
+    .map((items) => {
+      let useItems = items;
+      let b = getSelectionBounds(items);
+      if (b && items.length === 1 && b.height > b.width * 1.15 && b.height <= usableW && items[0].kind !== 'image') {
+        const rotated = { ...items[0], rotation: ((items[0].rotation || 0) + 90) % 360 };
+        const rb = getSelectionBounds([rotated]);
+        if (rb && rb.height < b.height && rb.width <= usableW) {
+          useItems = [rotated];
+          b = rb;
+        }
+      }
+      return { items: useItems, b };
+    })
     .filter((g): g is { items: CadShape[]; b: Bounds } => g.b !== null)
     .sort((a, b) => b.b.height - a.b.height);
 

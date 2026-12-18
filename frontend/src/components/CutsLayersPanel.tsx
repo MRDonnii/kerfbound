@@ -17,6 +17,7 @@ interface Props {
   onRemoveLayer: (id: number) => void;
   onAssignSelectedToLayer: (id: number) => void;
   onUpdateLayer: (id: number, patch: Partial<LayerConfig>) => void;
+  onSortInsideOut?: () => void;
   onOpenHelp: (topicId: string) => void;
 }
 
@@ -33,6 +34,7 @@ export const CutsLayersPanel: React.FC<Props> = ({
   onRemoveLayer,
   onAssignSelectedToLayer,
   onUpdateLayer,
+  onSortInsideOut,
   onOpenHelp,
 }) => {
   const orderedLayers = visibleLayerIds
@@ -129,6 +131,38 @@ export const CutsLayersPanel: React.FC<Props> = ({
           >
             <Plus size={11} /> Skæring
           </button>
+        </div>
+
+        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 4 }}>
+          {[
+            { label: 'Birkefiner 3mm', patch: { mode: 'line' as LayerMode, speed: 350, power: 90, passes: 2, airAssist: true, tabsEnabled: true, name: 'Birkefiner 3mm (skær)' } },
+            { label: 'Akryl 3mm', patch: { mode: 'line' as LayerMode, speed: 300, power: 95, passes: 1, airAssist: true, tabsEnabled: false, name: 'Akryl 3mm (skær)' } },
+            { label: 'Læder 2mm', patch: { mode: 'fill' as LayerMode, speed: 2800, power: 30, passes: 1, airAssist: false, name: 'Læder 2mm (grav.)' } },
+            { label: 'Skifer', patch: { mode: 'fill' as LayerMode, speed: 2400, power: 55, passes: 1, airAssist: false, name: 'Skifer (grav.)' } },
+          ].map((fav) => (
+            <button
+              key={fav.label}
+              type="button"
+              className="btn btn-ghost"
+              disabled={!current}
+              title={`Anvend favorit "${fav.label}" på aktivt lag`}
+              style={{ fontSize: 10, padding: '2px 6px', border: '1px solid var(--border)' }}
+              onClick={() => current && onUpdateLayer(current.id, fav.patch)}
+            >
+              ★ {fav.label}
+            </button>
+          ))}
+          {onSortInsideOut && (
+            <button
+              type="button"
+              className="btn btn-ghost"
+              title="Sortér objekter så små huller og indvendige udskæringer altid skæres før yderkonturen"
+              style={{ fontSize: 10, padding: '2px 6px', border: '1px solid var(--border)' }}
+              onClick={onSortInsideOut}
+            >
+              ⇅ Inde → Ude
+            </button>
+          )}
         </div>
 
         {orderedLayers.length === 0 ? (

@@ -1519,6 +1519,15 @@ export const App: React.FC = () => {
                       onUpdateLayer={(id, patch) =>
                         setLayers((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }))
                       }
+                      onSortInsideOut={() => {
+                        const sorted = [...shapes].sort((a, b) => {
+                          const ba = getSelectionBounds([a]);
+                          const bb = getSelectionBounds([b]);
+                          return ((ba?.width ?? 0) * (ba?.height ?? 0)) - ((bb?.width ?? 0) * (bb?.height ?? 0));
+                        });
+                        commitShapes(sorted);
+                        notify('Sorterede objekter: mindste/indvendige først → yderkontur sidst!');
+                      }}
                       onOpenHelp={openHelp}
                     />
                     <OutlinerPanel
@@ -1733,6 +1742,26 @@ export const App: React.FC = () => {
                     onInsertSvg={(svgText, label) => {
                       handleImportSvg(new File([svgText], label, { type: 'image/svg+xml' }));
                     }}
+                    onInsertBatchTexts={(texts) => {
+                      const cols = 2;
+                      const created: CadShape[] = texts.map((txt, idx) => ({
+                        id: uid(),
+                        kind: 'text',
+                        name: txt.slice(0, 22),
+                        layerId: activeLayerId,
+                        x: 20 + (idx % cols) * 140,
+                        y: 25 + Math.floor(idx / cols) * 32,
+                        text: txt,
+                        fontSize: 16,
+                        fontFamily: fontFamilies[0] || 'sans-serif',
+                        letterSpacing: 0,
+                        rotation: 0,
+                      }));
+                      commitShapes([...shapes, ...created]);
+                      setSelectedIds(created.map((c) => c.id));
+                      setZoomFitNonce((n) => n + 1);
+                      notify(`Oprettede ${created.length} AI-skilte på canvas!`);
+                    }}
                     onOpenAiSettings={() => setSettingsOpen(true)}
                   />
                 )}
@@ -1789,6 +1818,26 @@ export const App: React.FC = () => {
                     }}
                     onInsertSvg={(svgText, label) => {
                       handleImportSvg(new File([svgText], label, { type: 'image/svg+xml' }));
+                    }}
+                    onInsertBatchTexts={(texts) => {
+                      const cols = 2;
+                      const created: CadShape[] = texts.map((txt, idx) => ({
+                        id: uid(),
+                        kind: 'text',
+                        name: txt.slice(0, 22),
+                        layerId: activeLayerId,
+                        x: 20 + (idx % cols) * 140,
+                        y: 25 + Math.floor(idx / cols) * 32,
+                        text: txt,
+                        fontSize: 16,
+                        fontFamily: fontFamilies[0] || 'sans-serif',
+                        letterSpacing: 0,
+                        rotation: 0,
+                      }));
+                      commitShapes([...shapes, ...created]);
+                      setSelectedIds(created.map((c) => c.id));
+                      setZoomFitNonce((n) => n + 1);
+                      notify(`Oprettede ${created.length} AI-skilte på canvas!`);
                     }}
                     onOpenAiSettings={() => setSettingsOpen(true)}
                   />
