@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, ImagePlus, Send, Settings, Sparkles, Trash2 } from 'lucide-react';
+import { Camera, Copy, ImagePlus, Send, Settings, Sparkles, Trash2 } from 'lucide-react';
 import { api } from '../api';
 import { AiConfig, CadShape, LaserJobOptions, LaserView, LayerConfig, MachineMode, VinylConfig } from '../types';
 
@@ -255,15 +255,48 @@ export const AiPanel: React.FC<Props> = ({
         )}
       </select>
 
-      <button
-        type="button"
-        className="btn btn-ghost"
-        disabled={busy}
-        style={{ fontSize: 11, padding: '6px 8px', justifyContent: 'center', border: '1px dashed var(--border)' }}
-        onClick={() => fileRef.current?.click()}
-      >
-        <ImagePlus size={13} /> Vision: Analysér billede
-      </button>
+      <div style={{ display: 'flex', gap: 6 }}>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          disabled={busy}
+          style={{ flex: 1, fontSize: 11, padding: '6px 8px', justifyContent: 'center', border: '1px dashed var(--border)' }}
+          onClick={() => fileRef.current?.click()}
+        >
+          <ImagePlus size={13} /> Analysér billede
+        </button>
+        {mode === 'laser' && (
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={busy}
+            title="Hent live billede fra laserens kamera og analysér placering eller materialetest"
+            style={{ flex: 1, fontSize: 11, padding: '6px 8px', justifyContent: 'center', border: '1px dashed var(--border)' }}
+            onClick={async () => {
+              try {
+                const res = await fetch('/api/laser/camera');
+                if (!res.ok) throw new Error('Kamera er ikke konfigureret eller offline');
+                const blob = await res.blob();
+                const reader = new FileReader();
+                reader.onload = () => {
+                  ask(
+                    'Analysér billedet fra laserens kamera: hvordan ser materialeplacering, evt. materialetestgitter eller brandmærker ud? Hvilke konkrete råd giver du?',
+                    { base64: String(reader.result || ''), mime: blob.type || 'image/jpeg', label: 'Laser-kamera' },
+                  );
+                };
+                reader.readAsDataURL(blob);
+              } catch (err) {
+                setMessages((prev) => [
+                  ...prev,
+                  { role: 'error', text: (err as Error).message || 'Kunne ikke hente kamerabillede.' },
+                ]);
+              }
+            }}
+          >
+            <Camera size={13} /> Analysér kamera
+          </button>
+        )}
+      </div>
       <input
         ref={fileRef}
         type="file"

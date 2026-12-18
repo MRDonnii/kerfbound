@@ -99,6 +99,9 @@ export const App: React.FC = () => {
   const [version, setVersion] = useState('2.0.0');
   const [mode, setMode] = useState<MachineMode>('laser');
   const [projectName, setProjectName] = useState('Unavngivet projekt');
+  const [projectNotes, setProjectNotes] = useState<string>(() => {
+    try { return localStorage.getItem('kerfbound.notes') || ''; } catch { return ''; }
+  });
   const [activeTool, setActiveTool] = useState<ToolId>('select');
   const [activeLayerId, setActiveLayerId] = useState(0);
   const [rightTab, setRightTab] = useState<RightTab>('layers');
@@ -727,6 +730,7 @@ export const App: React.FC = () => {
       layers,
       vinyl: vinylConfig,
       laserOptions,
+      notes: projectNotes || undefined,
     };
     const blob = new Blob([JSON.stringify(proj, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
@@ -748,6 +752,8 @@ export const App: React.FC = () => {
       if (data.layers) setLayers(data.layers);
       if (data.vinyl) setVinylConfig(data.vinyl);
       if (data.laserOptions) setLaserOptions(data.laserOptions);
+      setProjectNotes(data.notes || '');
+      try { localStorage.setItem('kerfbound.notes', data.notes || ''); } catch { /* ignore */ }
       setSelectedIds([]);
       setZoomFitNonce((n) => n + 1);
       notify(`Åbnede projekt: ${data.name}`);
@@ -1318,7 +1324,43 @@ export const App: React.FC = () => {
       <div className="studio-body">
         <ToolRail mode={mode} activeTool={activeTool} onSelectTool={setActiveTool} />
 
-        <div className="canvas-column">
+        <div className="canvas-column" style={{ position: 'relative' }}>
+          {shapes.length === 0 && (
+            <div
+              style={{
+                position: 'absolute',
+                bottom: 54,
+                left: '50%',
+                transform: 'translateX(-50%)',
+                zIndex: 12,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '6px 10px',
+                borderRadius: 999,
+                background: 'rgba(15, 23, 42, 0.88)',
+                border: '1px solid var(--border)',
+                backdropFilter: 'blur(8px)',
+                boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
+                fontSize: 12,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <span style={{ opacity: 0.72, marginRight: 2 }}>Hurtigstart:</span>
+              <button type="button" className="btn btn-ghost" style={{ fontSize: 11.5, padding: '4px 8px' }} onClick={() => setActiveTool('text')}>
+                Tekst
+              </button>
+              <button type="button" className="btn btn-ghost" style={{ fontSize: 11.5, padding: '4px 8px' }} onClick={() => setTemplatesOpen(true)}>
+                Skabeloner
+              </button>
+              <button type="button" className="btn btn-ghost" style={{ fontSize: 11.5, padding: '4px 8px' }} onClick={() => setGeneratorsOpen(true)}>
+                Generatorer
+              </button>
+              <button type="button" className="btn btn-ghost" style={{ fontSize: 11.5, padding: '4px 8px' }} onClick={() => setRightTab('ai')}>
+                <Sparkles size={12} /> AI-hjælp
+              </button>
+            </div>
+          )}
           <CadCanvas
             mode={mode}
             shapes={shapes}
@@ -1455,6 +1497,11 @@ export const App: React.FC = () => {
                       onDeleteShape={(id) => {
                         commitShapes(shapes.filter((s) => s.id !== id));
                         setSelectedIds((prev) => prev.filter((x) => x !== id));
+                      }}
+                      projectNotes={projectNotes}
+                      onChangeProjectNotes={(next) => {
+                        setProjectNotes(next);
+                        try { localStorage.setItem('kerfbound.notes', next); } catch { /* ignore */ }
                       }}
                     />
                   </>
@@ -1733,6 +1780,11 @@ export const App: React.FC = () => {
                   onDeleteShape={(id) => {
                     commitShapes(shapes.filter((s) => s.id !== id));
                     setSelectedIds((prev) => prev.filter((x) => x !== id));
+                  }}
+                  projectNotes={projectNotes}
+                  onChangeProjectNotes={(next) => {
+                    setProjectNotes(next);
+                    try { localStorage.setItem('kerfbound.notes', next); } catch { /* ignore */ }
                   }}
                 />
               </div>

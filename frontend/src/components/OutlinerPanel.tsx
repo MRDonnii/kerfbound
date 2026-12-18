@@ -25,6 +25,8 @@ interface Props {
   onSelectIds: (ids: string[]) => void;
   onUpdateShape: (id: string, patch: Partial<CadShape>) => void;
   onDeleteShape: (id: string) => void;
+  projectNotes?: string;
+  onChangeProjectNotes?: (notes: string) => void;
 }
 
 function shapeIcon(kind: CadShape['kind']) {
@@ -47,6 +49,8 @@ export const OutlinerPanel: React.FC<Props> = ({
   onSelectIds,
   onUpdateShape,
   onDeleteShape,
+  projectNotes = '',
+  onChangeProjectNotes,
 }) => {
   return (
     <div className="card">
@@ -136,6 +140,31 @@ export const OutlinerPanel: React.FC<Props> = ({
               </div>
             );
           })}
+        </div>
+      )}
+      {onChangeProjectNotes && (
+        <div style={{ marginTop: 8, borderTop: '1px solid var(--border)', paddingTop: 8 }}>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>
+            Projekt-noter (gemmes i .kerfbound-filen)
+          </div>
+          <textarea
+            rows={2}
+            value={projectNotes}
+            onChange={(e) => onChangeProjectNotes(e.target.value)}
+            placeholder="Fx: Husk malertape, fokus -1 mm, 60° kniv..."
+            style={{
+              width: '100%',
+              resize: 'vertical',
+              boxSizing: 'border-box',
+              background: 'var(--bg-input)',
+              border: '1px solid var(--border)',
+              color: 'var(--text)',
+              borderRadius: 6,
+              padding: '5px 7px',
+              fontSize: 11.5,
+              fontFamily: 'inherit',
+            }}
+          />
         </div>
       )}
     </div>
