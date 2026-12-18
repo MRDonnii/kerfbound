@@ -930,10 +930,16 @@ export function generateLaserGcode(
       ? { x: 0, y: 0 }
       : getOriginPoint(bounds, options.originAnchor);
 
+  const rotaryScale =
+    options.rotaryEnabled && options.rotaryRollerMm && options.rotaryObjectMm
+      ? options.rotaryRollerMm / Math.max(1, options.rotaryObjectMm)
+      : 1;
   const fmt = (n: number) => n.toFixed(3);
   const toMachine = (p: Point): Point => ({
     x: p.x - origin.x,
-    y: options.startFrom === 'absolute' ? options.bedHeight - p.y : -(p.y - origin.y),
+    y:
+      (options.startFrom === 'absolute' ? options.bedHeight - p.y : -(p.y - origin.y)) *
+      rotaryScale,
   });
 
   const layerIds = Array.from(new Set(visibleShapes.map((s) => s.layerId))).sort((a, b) => {
@@ -1485,4 +1491,62 @@ export function generateTileGuides(bounds: Bounds, rollWidthMm: number, overlapM
     });
   }
   return guides;
+}
+
+// SignMaster Multi-Outline (e.g., +2mm inner sticker border + +5mm outer die-cut border)
+export function createMultiOutline(shapes: CadShape[], distancesMm: number[], layerId: number): PathShape[] {
+  const out: PathShape[] = [];
+  for (const dist of distancesMm) {
+    for (const s of shapes) {
+      out.push({
+        ...createOffsetShape(s, dist),
+        layerId,
+        name: `${s.name} (Kontur +${dist}mm)`,
+      });
+    }
+  }
+  return out;
+}
+
+// SignMaster Block Shadow (creates an offset drop-shadow duplicate behind selected shapes)
+export function createBlockShadow(shapes: CadShape[], dxMm: number, dyMm: number, layerId: number): CadShape[] {
+  const gid = uid();
+  return shapes.map((s) => ({
+    ...moveShape(convertToPath(s), dxMm, dyMm),
+    id: uid(),
+    name: `${s.name} (Skygge)`,
+    layerId,
+    groupId: gid,
+  }));
+}
+
+// Slots & Tabs material thickness adjuster (scales segments matching oldThicknessMm to newThicknessMm)
+export function adjustSlotThickness(
+  shapes: CadShape[],
+  oldThicknessMm: number,
+  newThicknessMm: number,
+  toleranceMm = 0.25
+): { shapes: CadShape[]; adjustedCount: number } {
+  const delta = newThicknessMm - oldThicknessMm;
+  let adjustedCount = 0;
+  const next = shapes.map((s) => {
+    if (s.kind !== 'path' || s.points.length < 4) return s;
+    const pts = s.points.map((p) => ({ ...p }));
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      const len = Math.hypot(b.x - a.x, b.y - a.y);
+      if (Math.abs(len - oldThicknessMm) <= toleranceMm) {
+        const ux = (b.x - a.x) / len;
+        const uy = (b.y - a.y) / len;
+        a.x -= (ux * delta) / 2;
+        a.y -= (uy * delta) / 2;
+        b.x += (ux * delta) / 2;
+        b.y += (uy * delta) / 2;
+        adjustedCount++;
+      }
+    }
+    return { ...s, points: pts };
+  });
+  return { shapes: next, adjustedCount };
 }

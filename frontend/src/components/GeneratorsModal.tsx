@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Barcode, Box, Flame, Grid3X3, Play, QrCode, Sparkles, Type, X } from 'lucide-react';
+import { Barcode, Box, Flame, Grid3X3, List, Play, QrCode, Sliders, Sparkles, Type, X } from 'lucide-react';
 import {
   BoxMakerParams,
   MaterialTestParams,
@@ -13,10 +13,11 @@ import {
   generateMaterialTestShapes,
   generateQrCodeShapes,
 } from '../generators';
+import { adjustSlotThickness, getSelectionBounds, moveShape, uid } from '../geometry';
 import { CadShape, LaserJobOptions } from '../types';
 import { InfoButton } from './HelpModal';
 
-type GenTab = 'mattest' | 'box' | 'array' | 'curved' | 'qr' | 'barcode' | 'shapes';
+type GenTab = 'mattest' | 'box' | 'array' | 'batch' | 'curved' | 'qr' | 'barcode' | 'slots' | 'shapes';
 
 interface Props {
   initialTab?: GenTab;
@@ -24,6 +25,7 @@ interface Props {
   activeLayerId: number;
   laserOptions: LaserJobOptions;
   onAddShapes: (shapes: CadShape[], label: string) => void;
+  onReplaceShapes: (shapes: CadShape[], label: string) => void;
   onRunMaterialTestGcode: (gcode: string) => void;
   onOpenHelp: (topicId: string) => void;
   onClose: () => void;
@@ -35,6 +37,7 @@ export const GeneratorsModal: React.FC<Props> = ({
   activeLayerId,
   laserOptions,
   onAddShapes,
+  onReplaceShapes,
   onRunMaterialTestGcode,
   onOpenHelp,
   onClose,
@@ -75,6 +78,9 @@ export const GeneratorsModal: React.FC<Props> = ({
   const [curved, setCurved] = useState({ text: 'KERFBOUND STUDIO', radius: 55, fontSize: 12, spread: 140 });
   const [qr, setQr] = useState({ mode: 'text' as 'text' | 'wifi', content: 'https://kerfbound.local', ssid: '', pass: '', size: 45 });
   const [barcode, setBarcode] = useState({ text: 'KERF-2026', height: 22, narrow: 0.6 });
+  const [batchText, setBatchText] = useState('Anders\nSofie\nMikkel\nFreja');
+  const [batchCols, setBatchCols] = useState(3);
+  const [slots, setSlots] = useState({ oldMm: 3.0, newMm: 3.2 });
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -101,19 +107,25 @@ export const GeneratorsModal: React.FC<Props> = ({
             <Box size={13} /> Box Maker
           </button>
           <button className={`dock-tab ${tab === 'array' ? 'active' : ''}`} onClick={() => setTab('array')}>
-            <Grid3X3 size={13} /> Array
+            <Grid3X3 size={12} /> Array
+          </button>
+          <button className={`dock-tab ${tab === 'batch' ? 'active' : ''}`} onClick={() => setTab('batch')}>
+            <List size={12} /> Navne
           </button>
           <button className={`dock-tab ${tab === 'curved' ? 'active' : ''}`} onClick={() => setTab('curved')}>
-            <Type size={13} /> Buetekst
+            <Type size={12} /> Bue
           </button>
           <button className={`dock-tab ${tab === 'qr' ? 'active' : ''}`} onClick={() => setTab('qr')}>
-            <QrCode size={13} /> QR-kode
+            <QrCode size={12} /> QR
           </button>
           <button className={`dock-tab ${tab === 'barcode' ? 'active' : ''}`} onClick={() => setTab('barcode')}>
-            <Barcode size={13} /> Stregkode
+            <Barcode size={12} /> Streg
+          </button>
+          <button className={`dock-tab ${tab === 'slots' ? 'active' : ''}`} onClick={() => setTab('slots')}>
+            <Sliders size={12} /> Slids
           </button>
           <button className={`dock-tab ${tab === 'shapes' ? 'active' : ''}`} onClick={() => setTab('shapes')}>
-            <Sparkles size={13} /> Former
+            <Sparkles size={12} /> Former
           </button>
         </div>
 
@@ -303,6 +315,115 @@ export const GeneratorsModal: React.FC<Props> = ({
                     Opret cirkel-array
                   </button>
                 </div>
+              </div>
+            </>
+          )}
+
+          {tab === 'batch' && (
+            <>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                Markér en skabelon med et tekstfelt (eller lad intet være valgt for ren navneliste). Indtast ét navn pr. linje:
+              </div>
+              <textarea
+                rows={5}
+                value={batchText}
+                onChange={(e) => setBatchText(e.target.value)}
+                style={{
+                  width: '100%',
+                  background: 'var(--bg-input)',
+                  border: '1px solid var(--border)',
+                  borderRadius: 6,
+                  padding: 8,
+                  color: 'var(--text)',
+                  fontFamily: 'var(--font-mono)',
+                  fontSize: 12,
+                }}
+              />
+              <div className="field">
+                <label>Kolonner i gitter</label>
+                <input type="number" min={1} max={10} value={batchCols} onChange={(e) => setBatchCols(Math.max(1, Number(e.target.value) || 3))} />
+              </div>
+              <div className="row" style={{ justifyContent: 'flex-end' }}>
+                <button
+                  className="btn btn-primary"
+                  onClick={() => {
+                    const names = batchText.split('\n').map((s) => s.trim()).filter(Boolean);
+                    if (names.length === 0) return;
+                    const out: CadShape[] = [];
+                    const template = selectedShapes;
+                    const tb = getSelectionBounds(template);
+                    const cellW = tb ? tb.width + 8 : 75;
+                    const cellH = tb ? tb.height + 8 : 26;
+                    names.forEach((name, idx) => {
+                      const col = idx % batchCols;
+                      const row = Math.floor(idx / batchCols);
+                      const gid = uid();
+                      if (template.length > 0 && tb) {
+                        const dx = col * cellW;
+                        const dy = row * cellH;
+                        let replacedText = false;
+                        for (const s of template) {
+                          const moved = moveShape({ ...s, id: uid(), groupId: gid }, dx, dy);
+                          if (moved.kind === 'text' && !replacedText) {
+                            replacedText = true;
+                            out.push({ ...moved, text: name, name: `Skilt "${name}"` });
+                          } else {
+                            out.push(moved);
+                          }
+                        }
+                      } else {
+                        out.push({
+                          id: uid(),
+                          name: `Navn "${name}"`,
+                          kind: 'text',
+                          layerId: activeLayerId,
+                          rotation: 0,
+                          x: 20 + col * cellW,
+                          y: 20 + row * cellH,
+                          text: name,
+                          fontSize: 16,
+                          fontFamily: 'sans-serif',
+                          letterSpacing: 0,
+                        });
+                      }
+                    });
+                    onAddShapes(out, `Batch (${names.length} navne)`);
+                    onClose();
+                  }}
+                >
+                  <List size={14} /> Generér {batchText.split('\n').filter((s) => s.trim()).length} skilte
+                </button>
+              </div>
+            </>
+          )}
+
+          {tab === 'slots' && (
+            <>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                Tilpas automatisk slids-bredder i valgte kasse-stier (fx hvis din krydsfiner måler 3,2 mm i stedet for 3,0 mm).
+              </div>
+              <div className="form-grid">
+                <div className="field">
+                  <label>Nuværende slids (mm)</label>
+                  <input type="number" step={0.1} value={slots.oldMm} onChange={(e) => setSlots({ ...slots, oldMm: Number(e.target.value) || 3 })} />
+                </div>
+                <div className="field">
+                  <label>Ny materialetykkelse (mm)</label>
+                  <input type="number" step={0.1} value={slots.newMm} onChange={(e) => setSlots({ ...slots, newMm: Number(e.target.value) || 3.2 })} />
+                </div>
+              </div>
+              <div className="row" style={{ justifyContent: 'flex-end' }}>
+                <button
+                  className="btn btn-primary"
+                  disabled={selectedShapes.length === 0}
+                  onClick={() => {
+                    const res = adjustSlotThickness(selectedShapes, slots.oldMm, slots.newMm);
+                    onReplaceShapes(res.shapes, `Justerede ${res.adjustedCount} slidser (${slots.oldMm} → ${slots.newMm} mm)`);
+                    onClose();
+                  }}
+                >
+                  <Sliders size={14} /> Tilpas slidser på valgte
+                </button>
               </div>
             </>
           )}

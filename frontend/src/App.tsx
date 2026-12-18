@@ -10,6 +10,8 @@ import {
 import {
   autoNestShapes,
   convertToPath,
+  createBlockShadow,
+  createMultiOutline,
   createOffsetShape,
   distributeShapes,
   exportShapesToSvg,
@@ -70,6 +72,8 @@ import { HelpModal } from './components/HelpModal';
 import { SettingsModal } from './components/SettingsModal';
 import { CanvasContextMenu, ContextMenuState } from './components/CanvasContextMenu';
 import { OutlinerPanel } from './components/OutlinerPanel';
+import { MobileRemoteView } from './components/MobileRemoteView';
+import { PricingModal } from './components/PricingModal';
 
 type RightTab = 'layers' | 'laser' | 'library' | 'camera' | 'console';
 
@@ -153,6 +157,8 @@ export const App: React.FC = () => {
   const [network, setNetwork] = useState<NetworkInfo | null>(null);
   const [networkOpen, setNetworkOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pricingOpen, setPricingOpen] = useState(false);
+  const [remoteMode, setRemoteMode] = useState<boolean>(() => window.innerWidth < 820);
   const [generatorsOpen, setGeneratorsOpen] = useState(false);
   const [traceTarget, setTraceTarget] = useState<ImageShape | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
@@ -266,7 +272,7 @@ export const App: React.FC = () => {
     }).catch(() => {});
     refreshHardware();
     const id = window.setInterval(refreshHardware, 2500);
-    return () => window.clearInterval(id);
+  return () => window.clearInterval(id);
   }, [refreshHardware]);
 
   // Keyboard shortcuts (LightBurn-style)
@@ -331,6 +337,7 @@ export const App: React.FC = () => {
         e: 'ellipse',
         p: 'polygon',
         l: 'line',
+        k: 'pen',
         t: 'text',
         m: 'measure',
         g: 'move-laser',
@@ -339,7 +346,7 @@ export const App: React.FC = () => {
       if (tool) setActiveTool(tool);
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+  return () => window.removeEventListener('keydown', onKeyDown);
   }, [shapes, selectedIds, handleUndo, handleRedo, commitShapes]);
 
   const selectedShapes = useMemo(
@@ -977,6 +984,77 @@ export const App: React.FC = () => {
     }
   };
 
+  if (remoteMode) {
+    return (
+      <>
+        <MobileRemoteView
+          mode={mode}
+          laser={laser}
+          vinyl={vinylStatus}
+          tools={tools}
+          busy={busy}
+          onModeChange={setMode}
+          onExitRemote={() => setRemoteMode(false)}
+          onHome={() =>
+            withBusy(async () => {
+              setLaser(await api.homeLaser());
+              notify('Laser kørt til hjemmeposition');
+            })
+          }
+          onJog={(x, y, step) =>
+            withBusy(async () => {
+              setLaser(await api.jogLaser(x, y, step));
+            })
+          }
+          onFire={(on, power) =>
+            withBusy(async () => {
+              setLaser(await api.fireLaser(on, power));
+            })
+          }
+          onFrame={(firePct) =>
+            withBusy(async () => {
+              const gcode = generateFrameGcode(shapes, laserOptions, firePct);
+              if (!gcode) throw new Error('Ingen objekter at indramme.');
+              const res = await api.runLaserGcode(gcode);
+              setLaser(res.laser);
+            })
+          }
+          onRealtime={(action) =>
+            withBusy(async () => {
+              setLaser(await api.realtimeLaser(action));
+            })
+          }
+          onStopLaser={() =>
+            withBusy(async () => {
+              await api.stopLaserFrame().catch(() => {});
+              await api.realtimeLaser('reset').catch(() => {});
+              notify('Laser stoppet');
+            })
+          }
+          onToggleTool={(name, on) =>
+            withBusy(async () => {
+              setTools(await api.setTool(name, on));
+            })
+          }
+          onTestCut={handleVinylTestCut}
+          onStartVinylJob={(id) =>
+            withBusy(async () => {
+              await api.startVinylJob(id);
+              await refreshHardware();
+            })
+          }
+          onStopVinylJob={(id) =>
+            withBusy(async () => {
+              await api.stopVinylJob(id);
+              await refreshHardware();
+            })
+          }
+        />
+        {toast && <div className="toast">{toast}</div>}
+      </>
+    );
+  }
+
   return (
     <div
       className="studio-root"
@@ -1021,6 +1099,8 @@ export const App: React.FC = () => {
         network={network}
         onOpenNetwork={() => setNetworkOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenPricing={() => setPricingOpen(true)}
+        onOpenRemote={() => setRemoteMode(true)}
         onOpenHelp={openHelp}
         version={version}
       />
@@ -1459,6 +1539,11 @@ export const App: React.FC = () => {
             setSelectedIds(created.map((c) => c.id));
             notify(`Oprettede: ${label}`);
           }}
+          onReplaceShapes={(replaced, label) => {
+            const replMap = new Map(replaced.map((r) => [r.id, r]));
+            commitShapes(shapes.map((s) => replMap.get(s.id) || s));
+            notify(label);
+          }}
           onRunMaterialTestGcode={(gcode) =>
             withBusy(async () => {
               notify('Kører Materialetest på laseren…');
@@ -1503,6 +1588,15 @@ export const App: React.FC = () => {
         />
       )}
 
+      {pricingOpen && (
+        <PricingModal
+          mode={mode}
+          bounds={getSelectionBounds(shapes)}
+          estimatedSeconds={mode === 'laser' ? gcodeResult.estimatedSeconds : generateVinylPreview(shapes, vinylConfig).estimatedSeconds}
+          onClose={() => setPricingOpen(false)}
+        />
+      )}
+
       {contextMenu && (
         <CanvasContextMenu
           menu={contextMenu}
@@ -1512,6 +1606,18 @@ export const App: React.FC = () => {
           onClose={() => setContextMenu(null)}
           onQuickMode={handleQuickMode}
           onCreateCutOutline={handleCreateCutOutline}
+          onMultiOutline={() => {
+            const created = createMultiOutline(selectedShapes, [2, 5], mode === 'laser' ? 0 : activeLayerId);
+            commitShapes([...shapes, ...created]);
+            setSelectedIds(created.map((c) => c.id));
+            notify('Oprettede Multi-Outline (+2 mm & +5 mm)');
+          }}
+          onBlockShadow={() => {
+            const created = createBlockShadow(selectedShapes, 3, 3, activeLayerId);
+            commitShapes([...created, ...shapes]);
+            setSelectedIds(created.map((c) => c.id));
+            notify('Oprettede Block Shadow bag valgte objekter');
+          }}
           onCustomOffset={handleOffset}
           onConvertToPath={handleConvertToPath}
           onTraceImage={(img) => setTraceTarget(img)}

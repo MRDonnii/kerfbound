@@ -150,6 +150,48 @@ export const LaserControlPanel: React.FC<Props> = ({
           Kør kun valgte objekter (Cut Selected Graphics)
         </label>
 
+        <label className="row" style={{ cursor: 'pointer', fontSize: 12 }}>
+          <input
+            type="checkbox"
+            checked={Boolean(options.rotaryEnabled)}
+            onChange={(e) =>
+              onUpdateOptions({
+                rotaryEnabled: e.target.checked,
+                rotaryRollerMm: options.rotaryRollerMm ?? 25,
+                rotaryObjectMm: options.rotaryObjectMm ?? 75,
+              })
+            }
+          />
+          Rotary-tilstand (glas / krus / rulleakse)
+        </label>
+
+        {options.rotaryEnabled && (
+          <div className="form-grid">
+            <div className="field">
+              <label>Rulle Ø (mm)</label>
+              <input
+                type="number"
+                min={5}
+                max={200}
+                step={0.5}
+                value={options.rotaryRollerMm ?? 25}
+                onChange={(e) => onUpdateOptions({ rotaryRollerMm: Number(e.target.value) || 25 })}
+              />
+            </div>
+            <div className="field">
+              <label>Emne Ø (mm)</label>
+              <input
+                type="number"
+                min={10}
+                max={300}
+                step={0.5}
+                value={options.rotaryObjectMm ?? 75}
+                onChange={(e) => onUpdateOptions({ rotaryObjectMm: Number(e.target.value) || 75 })}
+              />
+            </div>
+          </div>
+        )}
+
         <div className="row-between" style={{ marginTop: 4 }}>
           <div className="field" style={{ flex: 1 }}>
             <label>Start From (LightBurn)</label>

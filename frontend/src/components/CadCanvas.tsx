@@ -103,6 +103,62 @@ export const CadCanvas: React.FC<Props> = ({
   const [marquee, setMarquee] = useState<{ a: Point; b: Point } | null>(null);
   const [draftShape, setDraftShape] = useState<CadShape | null>(null);
   const [measureLine, setMeasureLine] = useState<{ a: Point; b: Point } | null>(null);
+  const [penPoints, setPenPoints] = useState<Point[]>([]);
+  const [smartGuides, setSmartGuides] = useState<{ x?: number; y?: number }>({});
+  const [selectedNode, setSelectedNode] = useState<{ shapeId: string; index: number } | null>(null);
+
+  // Node editor hotkeys (I = insert midpoint after selected node, D = delete selected node, Enter = finish pen)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (activeTool === 'pen' && penPoints.length >= 2 && (e.key === 'Enter' || e.key === 'Escape')) {
+        e.preventDefault();
+        if (e.key === 'Enter') {
+          onAddShape({
+            id: uid(),
+            name: 'Tegnet sti',
+            kind: 'path',
+            layerId: activeLayerId,
+            rotation: 0,
+            points: penPoints,
+            closed: false,
+          });
+        }
+        setPenPoints([]);
+        onFinishTool();
+        return;
+      }
+
+      if (activeTool === 'node' && selectedNode) {
+        if (e.key.toLowerCase() === 'd') {
+          e.preventDefault();
+          const next = shapes.map((s) => {
+            if (s.id !== selectedNode.shapeId || s.kind !== 'path' || s.points.length <= 2) return s;
+            return { ...s, points: s.points.filter((_, idx) => idx !== selectedNode.index) };
+          });
+          onCommitShapes(next);
+          setSelectedNode(null);
+        } else if (e.key.toLowerCase() === 'i') {
+          e.preventDefault();
+          const next = shapes.map((s) => {
+            if (s.id !== selectedNode.shapeId || s.kind !== 'path' || s.points.length < 2) return s;
+            const i = selectedNode.index;
+            const a = s.points[i];
+            const b = s.points[(i + 1) % s.points.length];
+            const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+            const pts = [...s.points];
+            pts.splice(i + 1, 0, mid);
+            return { ...s, points: pts };
+          });
+          onCommitShapes(next);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeTool, penPoints, selectedNode, shapes, activeLayerId, onAddShape, onCommitShapes, onFinishTool]);
 
   // Camera overlay refresh
   useEffect(() => {
@@ -280,6 +336,39 @@ export const CadCanvas: React.FC<Props> = ({
       return;
     }
 
+    if (activeTool === 'pen') {
+      if (e.detail >= 2 && penPoints.length >= 2) {
+        onAddShape({
+          id: uid(),
+          name: 'Tegnet sti',
+          kind: 'path',
+          layerId: activeLayerId,
+          rotation: 0,
+          points: penPoints,
+          closed: false,
+        });
+        setPenPoints([]);
+        onFinishTool();
+        return;
+      }
+      if (penPoints.length >= 3 && Math.hypot(mm.x - penPoints[0].x, mm.y - penPoints[0].y) < 6 / view.scale) {
+        onAddShape({
+          id: uid(),
+          name: 'Lukket sti',
+          kind: 'path',
+          layerId: activeLayerId,
+          rotation: 0,
+          points: penPoints,
+          closed: true,
+        });
+        setPenPoints([]);
+        onFinishTool();
+        return;
+      }
+      setPenPoints((prev) => [...prev, mm]);
+      return;
+    }
+
     if (activeTool === 'node') {
       const tol = 8 / view.scale;
       for (const s of shapes) {
@@ -287,6 +376,7 @@ export const CadCanvas: React.FC<Props> = ({
         for (let idx = 0; idx < s.points.length; idx++) {
           const p = s.points[idx];
           if (Math.hypot(p.x - rawMm.x, p.y - rawMm.y) <= tol) {
+            setSelectedNode({ shapeId: s.id, index: idx });
             dragRef.current = {
               kind: 'node',
               startScreen: { x: sx, y: sy },
@@ -300,6 +390,7 @@ export const CadCanvas: React.FC<Props> = ({
           }
         }
       }
+      setSelectedNode(null);
       const hit = hitTestShape(rawMm);
       onSelectIds(hit ? [hit.id] : []);
       return;
@@ -405,8 +496,48 @@ export const CadCanvas: React.FC<Props> = ({
     }
 
     if (drag.kind === 'move' && drag.origShapes) {
-      const dx = mm.x - drag.startMm.x;
-      const dy = mm.y - drag.startMm.y;
+      let dx = mm.x - drag.startMm.x;
+      let dy = mm.y - drag.startMm.y;
+
+      // Magnetic Smart Guides (snap to bed center & other objects' edges/centers)
+      const movedSel = drag.origShapes
+        .filter((s) => selectedIds.includes(s.id) && !s.locked)
+        .map((s) => moveShape(s, dx, dy));
+      const sb = getSelectionBounds(movedSel);
+      const guides: { x?: number; y?: number } = {};
+      if (sb) {
+        const snapTol = 4 / view.scale;
+        const targetXs = [bedW / 2];
+        const targetYs = [bedH / 2];
+        for (const other of drag.origShapes) {
+          if (selectedIds.includes(other.id) || other.hidden) continue;
+          const ob = getShapeBounds(other);
+          targetXs.push(ob.minX, ob.minX + ob.width / 2, ob.maxX);
+          targetYs.push(ob.minY, ob.minY + ob.height / 2, ob.maxY);
+        }
+        const selXs = [sb.minX, sb.minX + sb.width / 2, sb.maxX];
+        const selYs = [sb.minY, sb.minY + sb.height / 2, sb.maxY];
+
+        outerX: for (const sxVal of selXs) {
+          for (const tx of targetXs) {
+            if (Math.abs(sxVal - tx) <= snapTol) {
+              dx += tx - sxVal;
+              guides.x = tx;
+              break outerX;
+            }
+          }
+        }
+        outerY: for (const syVal of selYs) {
+          for (const ty of targetYs) {
+            if (Math.abs(syVal - ty) <= snapTol) {
+              dy += ty - syVal;
+              guides.y = ty;
+              break outerY;
+            }
+          }
+        }
+      }
+      setSmartGuides(guides);
       const next = drag.origShapes.map((s) =>
         selectedIds.includes(s.id) && !s.locked ? moveShape(s, dx, dy) : s
       );
@@ -530,6 +661,7 @@ export const CadCanvas: React.FC<Props> = ({
     }
 
     if (drag.kind === 'move' || drag.kind === 'resize' || drag.kind === 'node') {
+      setSmartGuides({});
       onCommitShapes(shapes);
       return;
     }
@@ -672,14 +804,15 @@ export const CadCanvas: React.FC<Props> = ({
 
       // Node handles when Node tool is active
       if (activeTool === 'node' && isSelected && s.kind === 'path') {
-        for (const pt of s.points) {
+        s.points.forEach((pt, idx) => {
           const sp = mmToScreen(pt);
-          ctx.fillStyle = '#0d1016';
-          ctx.strokeStyle = '#38bdf8';
+          const isActiveNode = selectedNode?.shapeId === s.id && selectedNode.index === idx;
+          ctx.fillStyle = isActiveNode ? '#f97316' : '#0d1016';
+          ctx.strokeStyle = isActiveNode ? '#fff' : '#38bdf8';
           ctx.lineWidth = 1.5;
           ctx.fillRect(sp.x - 4, sp.y - 4, 8, 8);
           ctx.strokeRect(sp.x - 4, sp.y - 4, 8, 8);
-        }
+        });
       }
     };
 
@@ -744,6 +877,50 @@ export const CadCanvas: React.FC<Props> = ({
       ctx.lineWidth = 1;
       ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
       ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+    }
+
+    // Smart Guides (magenta alignment lines)
+    if (smartGuides.x !== undefined) {
+      const gx = bx + smartGuides.x * view.scale;
+      ctx.strokeStyle = '#e879f9';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(gx, by);
+      ctx.lineTo(gx, by + bh);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (smartGuides.y !== undefined) {
+      const gy = by + smartGuides.y * view.scale;
+      ctx.strokeStyle = '#e879f9';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(bx, gy);
+      ctx.lineTo(bx + bw, gy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Active polyline pen drawing preview
+    if (penPoints.length > 0) {
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      penPoints.forEach((pt, i) => {
+        const sp = mmToScreen(pt);
+        if (i === 0) ctx.moveTo(sp.x, sp.y);
+        else ctx.lineTo(sp.x, sp.y);
+      });
+      const curSp = mmToScreen(cursorMm);
+      ctx.lineTo(curSp.x, curSp.y);
+      ctx.stroke();
+      penPoints.forEach((pt) => {
+        const sp = mmToScreen(pt);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(sp.x - 3, sp.y - 3, 6, 6);
+      });
     }
 
     // Measure overlay
@@ -828,6 +1005,10 @@ export const CadCanvas: React.FC<Props> = ({
     cameraOverlay,
     cameraCalibration,
     imgRedrawNonce,
+    smartGuides,
+    penPoints,
+    cursorMm,
+    selectedNode,
   ]);
 
   return (

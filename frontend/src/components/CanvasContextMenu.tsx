@@ -36,6 +36,8 @@ interface Props {
   onClose: () => void;
   onQuickMode: (preset: 'cut' | 'engrave' | 'fine' | 'outline') => void;
   onCreateCutOutline: (offsetMm: number) => void;
+  onMultiOutline: () => void;
+  onBlockShadow: () => void;
   onCustomOffset: () => void;
   onConvertToPath: () => void;
   onTraceImage: (img: ImageShape) => void;
@@ -64,6 +66,8 @@ export const CanvasContextMenu: React.FC<Props> = ({
   onClose,
   onQuickMode,
   onCreateCutOutline,
+  onMultiOutline,
+  onBlockShadow,
   onCustomOffset,
   onConvertToPath,
   onTraceImage,
@@ -150,6 +154,12 @@ export const CanvasContextMenu: React.FC<Props> = ({
           <div className="ctx-section">Omrids &amp; Kontur</div>
           <button className="ctx-item" onClick={() => run(() => onCreateCutOutline(3))}>
             <span className="row"><SquareDashed size={13} color="var(--accent)" /> Lav udskærings-omrids (+3 mm)</span>
+          </button>
+          <button className="ctx-item" onClick={() => run(onMultiOutline)}>
+            <span className="row"><SquareDashed size={13} /> Multi-Outline (+2 mm &amp; +5 mm)</span>
+          </button>
+          <button className="ctx-item" onClick={() => run(onBlockShadow)}>
+            <span className="row"><Copy size={13} /> Block Shadow (skygge-lag)</span>
           </button>
           <button className="ctx-item" onClick={() => run(onCustomOffset)}>
             <span className="row"><SquareDashed size={13} /> Brugerdefineret offset (mm)…</span>

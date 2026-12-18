@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, Pause, Play, RotateCcw, X } from 'lucide-react';
+import { Code, Copy, Download, Pause, Play, RotateCcw, X } from 'lucide-react';
 import { GcodeResult } from '../geometry';
 
 interface Props {
@@ -24,6 +24,7 @@ export const PreviewModal: React.FC<Props> = ({
   const [step, setStep] = useState(result.segments.length);
   const [playing, setPlaying] = useState(false);
   const [playSpeed, setPlaySpeed] = useState(5);
+  const [showGcode, setShowGcode] = useState(false);
 
   useEffect(() => {
     if (!playing) return;
@@ -169,10 +170,43 @@ export const PreviewModal: React.FC<Props> = ({
             />
           </div>
 
+          {showGcode && (
+            <textarea
+              readOnly
+              rows={9}
+              value={result.gcode}
+              style={{
+                width: '100%',
+                background: '#080a0f',
+                border: '1px solid var(--border)',
+                borderRadius: 6,
+                padding: 8,
+                color: '#86efac',
+                fontFamily: 'var(--font-mono)',
+                fontSize: 11,
+                userSelect: 'text',
+              }}
+            />
+          )}
+
           <div className="row-between">
-            <button className="btn" onClick={onDownload}>
-              <Download size={14} /> Gem .gcode
-            </button>
+            <div className="row">
+              <button className="btn" onClick={onDownload}>
+                <Download size={14} /> Gem .gcode
+              </button>
+              <button className="btn" onClick={() => setShowGcode((v) => !v)}>
+                <Code size={14} /> {showGcode ? 'Skjul G-code' : 'Inspicér G-code'}
+              </button>
+              {showGcode && (
+                <button
+                  className="btn btn-ghost"
+                  onClick={() => navigator.clipboard?.writeText(result.gcode)}
+                  title="Kopiér G-code"
+                >
+                  <Copy size={13} /> Kopiér
+                </button>
+              )}
+            </div>
             <div className="row">
               <button className="btn" onClick={onClose}>Luk</button>
               <button className="btn btn-primary" onClick={onRunOnLaser}>

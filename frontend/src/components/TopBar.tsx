@@ -1,5 +1,6 @@
 import React, { useRef } from 'react';
 import {
+  Calculator,
   Camera,
   Download,
   FilePlus,
@@ -12,6 +13,7 @@ import {
   Save,
   Scissors,
   Settings,
+  Smartphone,
   Sparkles,
   Upload,
 } from 'lucide-react';
@@ -37,6 +39,8 @@ interface Props {
   network: NetworkInfo | null;
   onOpenNetwork: () => void;
   onOpenSettings: () => void;
+  onOpenPricing: () => void;
+  onOpenRemote: () => void;
   onOpenHelp: (topicId?: string) => void;
   version: string;
 }
@@ -61,6 +65,8 @@ export const TopBar: React.FC<Props> = ({
   network,
   onOpenNetwork,
   onOpenSettings,
+  onOpenPricing,
+  onOpenRemote,
   onOpenHelp,
   version,
 }) => {
@@ -208,6 +214,22 @@ export const TopBar: React.FC<Props> = ({
           {network?.ip
             ? `${network.method === 'manual' ? 'Fast' : 'DHCP'} · ${network.ip}`
             : 'Netværk'}
+        </button>
+
+        <button
+          className="btn btn-icon btn-ghost"
+          onClick={onOpenPricing}
+          title="Pris- & Tilbudsberegner"
+        >
+          <Calculator size={15} />
+        </button>
+
+        <button
+          className="btn btn-icon btn-ghost"
+          onClick={onOpenRemote}
+          title="Skift til touch-optimeret Værksteds-fjernbetjening (mobil/tablet)"
+        >
+          <Smartphone size={15} />
         </button>
 
         <button

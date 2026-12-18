@@ -7,6 +7,7 @@ export type ToolId =
   | 'ellipse'
   | 'polygon'
   | 'line'
+  | 'pen'
   | 'text'
   | 'measure'
   | 'move-laser';
@@ -229,6 +230,9 @@ export interface LaserJobOptions {
   useM4: boolean;
   returnToOrigin: boolean;
   cutSelectedOnly?: boolean;
+  rotaryEnabled?: boolean;
+  rotaryRollerMm?: number;
+  rotaryObjectMm?: number;
 }
 
 export interface MaterialPreset {
