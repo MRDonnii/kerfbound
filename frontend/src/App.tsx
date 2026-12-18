@@ -1,0 +1,724 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Flame, Layers, Scissors, Terminal } from 'lucide-react';
+import { api } from './api';
+import {
+  DEFAULT_LASER_OPTIONS,
+  DEFAULT_MATERIALS,
+  DEFAULT_VINYL_CONFIG,
+  createDefaultLayers,
+} from './layers';
+import {
+  convertToPath,
+  createOffsetShape,
+  createWeldShape,
+  exportShapesToSvg,
+  generateLaserGcode,
+  getSelectionBounds,
+  mirrorShape,
+  moveShape,
+  parseSvgToShapes,
+  scaleShapeFromBounds,
+  uid,
+} from './geometry';
+import {
+  CadShape,
+  KerfboundProject,
+  LaserJobOptions,
+  LaserView,
+  LayerConfig,
+  MachineMode,
+  MaterialPreset,
+  SystemStatus,
+  ToolId,
+  ToolsStatus,
+  VinylConfig,
+} from './types';
+import { TopBar } from './components/TopBar';
+import { TransformBar } from './components/TransformBar';
+import { ToolRail } from './components/ToolRail';
+import { CadCanvas } from './components/CadCanvas';
+import { LayerPalette } from './components/LayerPalette';
+import { CutsLayersPanel } from './components/CutsLayersPanel';
+import { LaserControlPanel } from './components/LaserControlPanel';
+import { ConsoleEntry, ConsolePanel } from './components/ConsolePanel';
+import { VinylPanel } from './components/VinylPanel';
+import { PreviewModal } from './components/PreviewModal';
+
+type RightTab = 'layers' | 'laser' | 'console';
+
+export const App: React.FC = () => {
+  const [version, setVersion] = useState('2.0.0');
+  const [mode, setMode] = useState<MachineMode>('laser');
+  const [projectName, setProjectName] = useState('Unavngivet projekt');
+  const [activeTool, setActiveTool] = useState<ToolId>('select');
+  const [activeLayerId, setActiveLayerId] = useState(0);
+  const [rightTab, setRightTab] = useState<RightTab>('layers');
+  const [snapGrid, setSnapGrid] = useState(true);
+  const [lockAspect, setLockAspect] = useState(true);
+  const [cameraOverlay, setCameraOverlay] = useState(false);
+  const [zoomFitNonce, setZoomFitNonce] = useState(0);
+
+  // Shapes + Undo/Redo
+  const [shapes, setShapes] = useState<CadShape[]>([
+    {
+      id: uid(),
+      name: 'Eksempelramme',
+      kind: 'rect',
+      layerId: 0,
+      rotation: 0,
+      x: 40,
+      y: 40,
+      width: 120,
+      height: 70,
+      cornerRadius: 6,
+    },
+    {
+      id: uid(),
+      name: 'Titeltekst',
+      kind: 'text',
+      layerId: 1,
+      rotation: 0,
+      x: 62,
+      y: 64,
+      text: 'Kerfbound',
+      fontSize: 18,
+      fontFamily: 'sans-serif',
+      letterSpacing: 0,
+    },
+  ]);
+  const [history, setHistory] = useState<CadShape[][]>([]);
+  const [future, setFuture] = useState<CadShape[][]>([]);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  const [layers, setLayers] = useState<Record<number, LayerConfig>>(() => createDefaultLayers());
+  const [vinylConfig, setVinylConfig] = useState<VinylConfig>(DEFAULT_VINYL_CONFIG);
+  const [laserOptions, setLaserOptions] = useState<LaserJobOptions>(DEFAULT_LASER_OPTIONS);
+  const [materials, setMaterials] = useState<MaterialPreset[]>(DEFAULT_MATERIALS);
+
+  // Live hardware states
+  const [laser, setLaser] = useState<LaserView | null>(null);
+  const [vinylStatus, setVinylStatus] = useState<SystemStatus | null>(null);
+  const [tools, setTools] = useState<ToolsStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [consoleLog, setConsoleLog] = useState<ConsoleEntry[]>([]);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const notify = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
+  }, []);
+
+  const commitShapes = useCallback(
+    (next: CadShape[]) => {
+      setHistory((h) => [...h.slice(-79), shapes]);
+      setFuture([]);
+      setShapes(next);
+    },
+    [shapes]
+  );
+
+  const handleUndo = useCallback(() => {
+    setHistory((h) => {
+      if (h.length === 0) return h;
+      const prev = h[h.length - 1];
+      setFuture((f) => [shapes, ...f]);
+      setShapes(prev);
+      return h.slice(0, -1);
+    });
+  }, [shapes]);
+
+  const handleRedo = useCallback(() => {
+    setFuture((f) => {
+      if (f.length === 0) return f;
+      const [next, ...rest] = f;
+      setHistory((h) => [...h, shapes]);
+      setShapes(next);
+      return rest;
+    });
+  }, [shapes]);
+
+  // Initial load + polling
+  const refreshHardware = useCallback(async () => {
+    try {
+      const [st, ls, tl] = await Promise.all([
+        api.getStatus().catch(() => null),
+        api.getLaser().catch(() => null),
+        api.getTools().catch(() => null),
+      ]);
+      if (st) setVinylStatus(st);
+      if (ls) {
+        setLaser(ls);
+        const w = ls.profile?.settings?.['130'];
+        const h = ls.profile?.settings?.['131'];
+        const maxS = ls.profile?.settings?.['30'];
+        if (w && h) {
+          setLaserOptions((prev) => ({
+            ...prev,
+            bedWidth: w,
+            bedHeight: h,
+            maxS: maxS || prev.maxS,
+          }));
+        }
+      }
+      if (tl) setTools(tl);
+    } catch {
+      // ignore offline dev errors
+    }
+  }, []);
+
+  useEffect(() => {
+    api.getVersion().then((v) => setVersion(v.version)).catch(() => {});
+    api.getMaterials().then((m) => {
+      if (Array.isArray(m) && m.length > 0) setMaterials(m);
+    }).catch(() => {});
+    refreshHardware();
+    const id = window.setInterval(refreshHardware, 2500);
+    return () => window.clearInterval(id);
+  }, [refreshHardware]);
+
+  // Keyboard shortcuts (LightBurn-style)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        handleDuplicate();
+        return;
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (selectedIds.length > 0) {
+          e.preventDefault();
+          commitShapes(shapes.filter((s) => !selectedIds.includes(s.id)));
+          setSelectedIds([]);
+        }
+        return;
+      }
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key) && selectedIds.length > 0) {
+        e.preventDefault();
+        const step = e.shiftKey ? 10 : 1;
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+        commitShapes(shapes.map((s) => (selectedIds.includes(s.id) ? moveShape(s, dx, dy) : s)));
+        return;
+      }
+
+      const keyMap: Record<string, ToolId> = {
+        v: 'select',
+        n: 'node',
+        r: 'rect',
+        e: 'ellipse',
+        p: 'polygon',
+        l: 'line',
+        t: 'text',
+        m: 'measure',
+      };
+      const tool = keyMap[e.key.toLowerCase()];
+      if (tool) setActiveTool(tool);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [shapes, selectedIds, handleUndo, handleRedo, commitShapes]);
+
+  const selectedShapes = useMemo(
+    () => shapes.filter((s) => selectedIds.includes(s.id)),
+    [shapes, selectedIds]
+  );
+  const selBounds = useMemo(() => getSelectionBounds(selectedShapes), [selectedShapes]);
+  const usedLayerIds = useMemo(() => new Set(shapes.map((s) => s.layerId)), [shapes]);
+
+  const handleSelectLayerPalette = (layerId: number) => {
+    setActiveLayerId(layerId);
+    if (selectedIds.length > 0) {
+      commitShapes(
+        shapes.map((s) => (selectedIds.includes(s.id) ? { ...s, layerId } : s))
+      );
+      notify(`Tildelte lag ${layers[layerId].code} til ${selectedIds.length} objekt(er)`);
+    }
+  };
+
+  const handleUpdateBounds = (patch: Partial<{ x: number; y: number; w: number; h: number }>) => {
+    if (!selBounds) return;
+    let { minX, minY, width, height } = selBounds;
+    if (patch.x !== undefined) minX = patch.x;
+    if (patch.y !== undefined) minY = patch.y;
+    if (patch.w !== undefined) {
+      if (lockAspect && width > 0.001) height = (height / width) * patch.w;
+      width = patch.w;
+    }
+    if (patch.h !== undefined) {
+      if (lockAspect && height > 0.001) width = (width / height) * patch.h;
+      height = patch.h;
+    }
+    const nextBounds = { minX, minY, maxX: minX + width, maxY: minY + height, width, height };
+    commitShapes(
+      shapes.map((s) =>
+        selectedIds.includes(s.id) ? scaleShapeFromBounds(s, selBounds, nextBounds) : s
+      )
+    );
+  };
+
+  const handleUpdateRotation = (deg: number) => {
+    commitShapes(
+      shapes.map((s) => (selectedIds.includes(s.id) ? { ...s, rotation: deg } : s))
+    );
+  };
+
+  const handleMirror = (axis: 'h' | 'v') => {
+    if (!selBounds) return;
+    const pivot = {
+      x: selBounds.minX + selBounds.width / 2,
+      y: selBounds.minY + selBounds.height / 2,
+    };
+    commitShapes(
+      shapes.map((s) => (selectedIds.includes(s.id) ? mirrorShape(s, axis, pivot) : s))
+    );
+  };
+
+  const handleAlign = (dir: 'left' | 'cx' | 'right' | 'top' | 'cy' | 'bottom') => {
+    if (!selBounds) return;
+    const refBounds =
+      selectedShapes.length === 1
+        ? {
+            minX: 0,
+            minY: 0,
+            maxX: mode === 'laser' ? laserOptions.bedWidth : vinylConfig.areaX,
+            maxY: mode === 'laser' ? laserOptions.bedHeight : vinylConfig.areaY,
+            width: mode === 'laser' ? laserOptions.bedWidth : vinylConfig.areaX,
+            height: mode === 'laser' ? laserOptions.bedHeight : vinylConfig.areaY,
+          }
+        : selBounds;
+
+    commitShapes(
+      shapes.map((s) => {
+        if (!selectedIds.includes(s.id)) return s;
+        const b = getSelectionBounds([s])!;
+        let dx = 0;
+        let dy = 0;
+        if (dir === 'left') dx = refBounds.minX - b.minX;
+        if (dir === 'right') dx = refBounds.maxX - b.maxX;
+        if (dir === 'cx') dx = refBounds.minX + refBounds.width / 2 - (b.minX + b.width / 2);
+        if (dir === 'top') dy = refBounds.minY - b.minY;
+        if (dir === 'bottom') dy = refBounds.maxY - b.maxY;
+        if (dir === 'cy') dy = refBounds.minY + refBounds.height / 2 - (b.minY + b.height / 2);
+        return moveShape(s, dx, dy);
+      })
+    );
+  };
+
+  const handleOffset = () => {
+    const raw = window.prompt('Offset-afstand i mm (positiv = udad, negativ = indad):', '3');
+    if (raw === null) return;
+    const dist = parseFloat(raw);
+    if (!isFinite(dist) || dist === 0) return;
+    const created = selectedShapes.map((s) => createOffsetShape(s, dist));
+    commitShapes([...shapes, ...created]);
+    setSelectedIds(created.map((c) => c.id));
+    notify(`Oprettede ${created.length} offset-kontur(er) (${dist} mm)`);
+  };
+
+  const handleWeld = () => {
+    if (selectedShapes.length < 2) return;
+    const welded = createWeldShape(selectedShapes, activeLayerId);
+    if (!welded) return;
+    commitShapes([...shapes.filter((s) => !selectedIds.includes(s.id)), welded]);
+    setSelectedIds([welded.id]);
+    notify('Svejste valgte former til én kontur');
+  };
+
+  const handleConvertToPath = () => {
+    commitShapes(
+      shapes.map((s) => (selectedIds.includes(s.id) ? convertToPath(s) : s))
+    );
+    setActiveTool('node');
+    notify('Konverteret til sti — træk i punkterne for at redigere');
+  };
+
+  const handleDuplicate = () => {
+    if (selectedShapes.length === 0) return;
+    const clones = selectedShapes.map((s) => moveShape({ ...s, id: uid() }, 10, 10));
+    commitShapes([...shapes, ...clones]);
+    setSelectedIds(clones.map((c) => c.id));
+  };
+
+  // Project IO
+  const handleSaveProject = () => {
+    const proj: KerfboundProject = {
+      format: 'kerfbound-v2',
+      name: projectName,
+      mode,
+      shapes,
+      layers,
+      vinyl: vinylConfig,
+      laserOptions,
+    };
+    const blob = new Blob([JSON.stringify(proj, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${projectName.replace(/\s+/g, '-')}.kerfbound`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  const handleOpenProject = async (file: File) => {
+    try {
+      const data = JSON.parse(await file.text()) as KerfboundProject;
+      if (data.format !== 'kerfbound-v2' || !Array.isArray(data.shapes)) {
+        throw new Error('Ugyldig projektfil');
+      }
+      setProjectName(data.name || file.name.replace(/\.kerfbound$/i, ''));
+      setMode(data.mode || 'laser');
+      commitShapes(data.shapes);
+      if (data.layers) setLayers(data.layers);
+      if (data.vinyl) setVinylConfig(data.vinyl);
+      if (data.laserOptions) setLaserOptions(data.laserOptions);
+      setSelectedIds([]);
+      setZoomFitNonce((n) => n + 1);
+      notify(`Åbnede projekt: ${data.name}`);
+    } catch (err) {
+      notify(`Kunne ikke åbne projekt: ${(err as Error).message}`);
+    }
+  };
+
+  const handleImportSvg = async (file: File) => {
+    const text = await file.text();
+    const imported = parseSvgToShapes(text, activeLayerId);
+    if (imported.length === 0) {
+      notify('Ingen vektorformer fundet i SVG-filen');
+      return;
+    }
+    commitShapes([...shapes, ...imported]);
+    setSelectedIds(imported.map((s) => s.id));
+    notify(`Importerede ${imported.length} objekt(er) fra ${file.name}`);
+  };
+
+  // G-code generation & laser actions
+  const gcodeResult = useMemo(
+    () => generateLaserGcode(shapes, layers, laserOptions),
+    [shapes, layers, laserOptions]
+  );
+
+  const handleExportGcode = () => {
+    const blob = new Blob([gcodeResult.gcode], { type: 'text/plain' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${projectName.replace(/\s+/g, '-')}.gcode`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  const withBusy = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await fn();
+    } catch (err) {
+      notify((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSendConsole = async (command: string) => {
+    setConsoleLog((l) => [...l, { dir: 'tx', text: command }]);
+    try {
+      const resp = await api.consoleLaser(command);
+      setLaser(resp.laser);
+      setConsoleLog((l) => [
+        ...l,
+        ...(resp.lines.length ? resp.lines : ['ok']).map((text) => ({ dir: 'rx' as const, text })),
+      ]);
+    } catch (err) {
+      setConsoleLog((l) => [...l, { dir: 'err', text: (err as Error).message }]);
+    }
+  };
+
+  const handleRunLaserJob = () =>
+    withBusy(async () => {
+      setPreviewOpen(false);
+      notify('Sender G-code job til laseren…');
+      const res = await api.runLaserGcode(gcodeResult.gcode);
+      setLaser(res.laser);
+      notify(res.stopped ? 'Laserjob stoppet' : 'Laserjob færdigt!');
+    });
+
+  const handleSendVinyl = () =>
+    withBusy(async () => {
+      if (shapes.length === 0) throw new Error('Tegn eller importér noget først.');
+      const svg = exportShapesToSvg(shapes, vinylConfig.mirrorX);
+      const design = await api.importDesign(svg, projectName);
+      await api.addVinylJob({
+        name: projectName,
+        design,
+        settings: {
+          machine_width: vinylConfig.machineWidth,
+          area_x: vinylConfig.areaX,
+          area_y: vinylConfig.areaY,
+          copies: vinylConfig.copies,
+          columns: vinylConfig.columns,
+          spacing: vinylConfig.spacing,
+          weed: vinylConfig.weed,
+          overcut: vinylConfig.overcut,
+          inside_first: vinylConfig.insideFirst,
+          return_to_origin: vinylConfig.returnToOrigin,
+        },
+      });
+      await refreshHardware();
+      notify('Lagt i Megacut skærekø!');
+    });
+
+  return (
+    <div className="studio-root" data-mode={mode}>
+      <TopBar
+        mode={mode}
+        onModeChange={setMode}
+        projectName={projectName}
+        onNewProject={() => {
+          commitShapes([]);
+          setSelectedIds([]);
+          setProjectName('Unavngivet projekt');
+        }}
+        onOpenProject={handleOpenProject}
+        onSaveProject={handleSaveProject}
+        onImportSvg={handleImportSvg}
+        onExportGcode={handleExportGcode}
+        onOpenPreview={() => setPreviewOpen(true)}
+        cameraOverlay={cameraOverlay}
+        onToggleCameraOverlay={() => setCameraOverlay((v) => !v)}
+        laser={laser}
+        vinyl={vinylStatus}
+        version={version}
+      />
+
+      <TransformBar
+        selectionCount={selectedIds.length}
+        bounds={selBounds}
+        rotation={selectedShapes[0]?.rotation ?? 0}
+        lockAspect={lockAspect}
+        onToggleLockAspect={() => setLockAspect((v) => !v)}
+        onUpdateBounds={handleUpdateBounds}
+        onUpdateRotation={handleUpdateRotation}
+        onMirror={handleMirror}
+        onAlign={handleAlign}
+        onOffset={handleOffset}
+        onWeld={handleWeld}
+        onConvertToPath={handleConvertToPath}
+        onDuplicate={handleDuplicate}
+        onDelete={() => {
+          commitShapes(shapes.filter((s) => !selectedIds.includes(s.id)));
+          setSelectedIds([]);
+        }}
+        canUndo={history.length > 0}
+        canRedo={future.length > 0}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        snapGrid={snapGrid}
+        onToggleSnapGrid={() => setSnapGrid((v) => !v)}
+        onZoomFit={() => setZoomFitNonce((n) => n + 1)}
+      />
+
+      <div className="studio-body">
+        <ToolRail activeTool={activeTool} onSelectTool={setActiveTool} />
+
+        <div className="canvas-column">
+          <CadCanvas
+            mode={mode}
+            shapes={shapes}
+            layers={layers}
+            selectedIds={selectedIds}
+            activeTool={activeTool}
+            activeLayerId={activeLayerId}
+            snapGrid={snapGrid}
+            cameraOverlay={cameraOverlay}
+            laser={laser}
+            laserOptions={laserOptions}
+            vinyl={vinylConfig}
+            zoomFitNonce={zoomFitNonce}
+            onSelectIds={setSelectedIds}
+            onAddShape={(s) => {
+              commitShapes([...shapes, s]);
+              setSelectedIds([s.id]);
+            }}
+            onCommitShapes={commitShapes}
+            onPreviewShapes={setShapes}
+            onFinishTool={() => setActiveTool('select')}
+          />
+
+          <LayerPalette
+            layers={layers}
+            activeLayerId={activeLayerId}
+            usedLayerIds={usedLayerIds}
+            onSelectLayer={handleSelectLayerPalette}
+          />
+        </div>
+
+        <aside className="right-dock">
+          {mode === 'laser' ? (
+            <>
+              <div className="dock-tabs">
+                <button
+                  className={`dock-tab ${rightTab === 'layers' ? 'active' : ''}`}
+                  onClick={() => setRightTab('layers')}
+                >
+                  <Layers size={14} /> Lag
+                </button>
+                <button
+                  className={`dock-tab ${rightTab === 'laser' ? 'active' : ''}`}
+                  onClick={() => setRightTab('laser')}
+                >
+                  <Flame size={14} /> Laser &amp; Flyt
+                </button>
+                <button
+                  className={`dock-tab ${rightTab === 'console' ? 'active' : ''}`}
+                  onClick={() => setRightTab('console')}
+                >
+                  <Terminal size={14} /> Konsol
+                </button>
+              </div>
+
+              <div className="dock-scroll">
+                {rightTab === 'layers' && (
+                  <CutsLayersPanel
+                    layers={layers}
+                    usedLayerIds={usedLayerIds}
+                    activeLayerId={activeLayerId}
+                    materials={materials}
+                    onSelectLayer={setActiveLayerId}
+                    onUpdateLayer={(id, patch) =>
+                      setLayers((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }))
+                    }
+                  />
+                )}
+                {rightTab === 'laser' && (
+                  <LaserControlPanel
+                    laser={laser}
+                    tools={tools}
+                    options={laserOptions}
+                    busy={busy}
+                    onUpdateOptions={(patch) => setLaserOptions((prev) => ({ ...prev, ...patch }))}
+                    onHome={() =>
+                      withBusy(async () => {
+                        setLaser(await api.homeLaser());
+                        notify('Laser kørt til hjemmeposition');
+                      })
+                    }
+                    onJog={(x, y, step) =>
+                      withBusy(async () => {
+                        setLaser(await api.jogLaser(x, y, step));
+                      })
+                    }
+                    onFire={(on, power) =>
+                      withBusy(async () => {
+                        setLaser(await api.fireLaser(on, power));
+                      })
+                    }
+                    onRealtime={(action) =>
+                      withBusy(async () => {
+                        setLaser(await api.realtimeLaser(action));
+                        notify(`GRBL: ${action}`);
+                      })
+                    }
+                    onToggleTool={(name, on) =>
+                      withBusy(async () => {
+                        setTools(await api.setTool(name, on));
+                      })
+                    }
+                    onRunJob={handleRunLaserJob}
+                    onStopJob={() =>
+                      withBusy(async () => {
+                        await api.stopLaserFrame().catch(() => {});
+                        await api.realtimeLaser('reset').catch(() => {});
+                        notify('Laser stoppet');
+                      })
+                    }
+                    onPowerTest={() =>
+                      withBusy(async () => {
+                        notify('Kører effekttest…');
+                        const res = await api.runPowerTest(1500);
+                        setLaser(res.laser);
+                        notify('Effekttest færdig');
+                      })
+                    }
+                    onReadProfile={() =>
+                      withBusy(async () => {
+                        setLaser(await api.readLaserProfile());
+                        notify('GRBL-profil indlæst');
+                      })
+                    }
+                  />
+                )}
+                {rightTab === 'console' && (
+                  <ConsolePanel
+                    log={consoleLog}
+                    onSend={handleSendConsole}
+                    onClear={() => setConsoleLog([])}
+                  />
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="dock-tabs">
+                <button className="dock-tab active">
+                  <Scissors size={14} /> Megacut Vinyl Studio
+                </button>
+              </div>
+              <div className="dock-scroll">
+                <VinylPanel
+                  config={vinylConfig}
+                  status={vinylStatus}
+                  busy={busy}
+                  onUpdate={(patch) => setVinylConfig((prev) => ({ ...prev, ...patch }))}
+                  onSendToQueue={handleSendVinyl}
+                  onStartJob={(id) =>
+                    withBusy(async () => {
+                      await api.startVinylJob(id);
+                      await refreshHardware();
+                    })
+                  }
+                  onStopJob={(id) =>
+                    withBusy(async () => {
+                      await api.stopVinylJob(id);
+                      await refreshHardware();
+                    })
+                  }
+                  onRemoveJob={(id) =>
+                    withBusy(async () => {
+                      await api.removeVinylJob(id);
+                      await refreshHardware();
+                    })
+                  }
+                />
+              </div>
+            </>
+          )}
+        </aside>
+      </div>
+
+      {previewOpen && (
+        <PreviewModal
+          result={gcodeResult}
+          bedWidth={laserOptions.bedWidth}
+          bedHeight={laserOptions.bedHeight}
+          onClose={() => setPreviewOpen(false)}
+          onDownload={handleExportGcode}
+          onRunOnLaser={handleRunLaserJob}
+        />
+      )}
+
+      {toast && <div className="toast">{toast}</div>}
+    </div>
+  );
+};

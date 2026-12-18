@@ -1,0 +1,169 @@
+import React, { useRef } from 'react';
+import {
+  Camera,
+  Download,
+  FilePlus,
+  Flame,
+  FolderOpen,
+  Play,
+  Save,
+  Scissors,
+  Upload,
+} from 'lucide-react';
+import { LaserView, MachineMode, SystemStatus } from '../types';
+
+interface Props {
+  mode: MachineMode;
+  onModeChange: (mode: MachineMode) => void;
+  projectName: string;
+  onNewProject: () => void;
+  onOpenProject: (file: File) => void;
+  onSaveProject: () => void;
+  onImportSvg: (file: File) => void;
+  onExportGcode: () => void;
+  onOpenPreview: () => void;
+  cameraOverlay: boolean;
+  onToggleCameraOverlay: () => void;
+  laser: LaserView | null;
+  vinyl: SystemStatus | null;
+  version: string;
+}
+
+export const TopBar: React.FC<Props> = ({
+  mode,
+  onModeChange,
+  projectName,
+  onNewProject,
+  onOpenProject,
+  onSaveProject,
+  onImportSvg,
+  onExportGcode,
+  onOpenPreview,
+  cameraOverlay,
+  onToggleCameraOverlay,
+  laser,
+  vinyl,
+  version,
+}) => {
+  const projectInputRef = useRef<HTMLInputElement>(null);
+  const svgInputRef = useRef<HTMLInputElement>(null);
+
+  return (
+    <header className="topbar">
+      <div className="topbar-left">
+        <div className="brand">
+          <img src="/logo.svg" alt="" width={22} height={22} />
+          <span>Kerfbound</span>
+          <span className="brand-badge">v{version}</span>
+        </div>
+
+        <div className="mode-switch" role="group" aria-label="Vælg maskine">
+          <button
+            type="button"
+            className={`mode-btn ${mode === 'laser' ? 'active-laser' : ''}`}
+            onClick={() => onModeChange('laser')}
+          >
+            <Flame size={14} />
+            Laser · 810×460
+          </button>
+          <button
+            type="button"
+            className={`mode-btn ${mode === 'vinyl' ? 'active-vinyl' : ''}`}
+            onClick={() => onModeChange('vinyl')}
+          >
+            <Scissors size={14} />
+            Vinyl · Megacut
+          </button>
+        </div>
+
+        <div className="tb-sep" />
+
+        <button className="btn btn-ghost" onClick={onNewProject} title="Nyt projekt">
+          <FilePlus size={14} /> Ny
+        </button>
+        <button
+          className="btn btn-ghost"
+          onClick={() => projectInputRef.current?.click()}
+          title="Åbn .kerfbound projekt"
+        >
+          <FolderOpen size={14} /> Åbn
+        </button>
+        <button className="btn btn-ghost" onClick={onSaveProject} title="Gem projekt">
+          <Save size={14} /> Gem
+        </button>
+        <button
+          className="btn"
+          onClick={() => svgInputRef.current?.click()}
+          title="Importér SVG-tegning"
+        >
+          <Upload size={14} /> Importér SVG
+        </button>
+
+        <input
+          ref={projectInputRef}
+          type="file"
+          accept=".kerfbound,application/json"
+          hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) onOpenProject(f);
+            e.target.value = '';
+          }}
+        />
+        <input
+          ref={svgInputRef}
+          type="file"
+          accept=".svg,image/svg+xml"
+          hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) onImportSvg(f);
+            e.target.value = '';
+          }}
+        />
+      </div>
+
+      <div className="topbar-center">
+        <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>{projectName}</span>
+      </div>
+
+      <div className="topbar-right">
+        {mode === 'laser' && (
+          <>
+            <button
+              className={`btn ${cameraOverlay ? 'btn-active' : ''}`}
+              onClick={onToggleCameraOverlay}
+              title="Vis live kamera-overlay på arbejdsfladen"
+            >
+              <Camera size={14} /> Kamera
+            </button>
+            <button className="btn" onClick={onExportGcode} title="Download GRBL G-code">
+              <Download size={14} /> G-code
+            </button>
+            <button className="btn btn-primary" onClick={onOpenPreview} title="Forhåndsvisning & simulering">
+              <Play size={14} /> Forhåndsvis
+            </button>
+          </>
+        )}
+
+        <div className="status-pill" title={laser?.port || 'Laser USB'}>
+          <span
+            className={`status-dot ${
+              laser?.connected ? (laser.homed ? 'ok' : 'warn') : 'err'
+            }`}
+          />
+          <span>
+            Laser: {laser?.connected ? laser.position?.state || 'Klar' : 'Ikke tilsluttet'}
+          </span>
+        </div>
+
+        <div className="status-pill" title={vinyl?.port || 'Vinyl USB'}>
+          <span className={`status-dot ${vinyl?.connected ? 'ok' : vinyl?.simulate ? 'warn' : 'err'}`} />
+          <span>
+            Vinyl: {vinyl?.connected ? 'Klar' : vinyl?.simulate ? 'Simulering' : 'Ikke tilsluttet'}
+          </span>
+        </div>
+      </div>
+    </header>
+  );
+};

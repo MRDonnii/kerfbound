@@ -9,11 +9,12 @@ use axum::{
     Json, Router,
     body::Bytes,
     extract::{DefaultBodyLimit, Path, Request, State},
-    http::StatusCode,
+    http::{StatusCode, Uri, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use rust_embed::RustEmbed;
 use design::{Design, Input};
 use plan::{Plan, Settings};
 use serde::{Deserialize, Serialize};
@@ -185,52 +186,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     app.save(&app.0.queue.lock().unwrap())?;
 
     let router = Router::new()
-        .route(
-            "/",
-            get(|| async {
-                asset(
-                    "text/html; charset=utf-8",
-                    include_str!("../web/index.html"),
-                )
-            }),
-        )
-        .route(
-            "/app.js",
-            get(|| async {
-                asset(
-                    "text/javascript; charset=utf-8",
-                    include_str!("../web/app.js"),
-                )
-            }),
-        )
-        .route(
-            "/laser.js",
-            get(|| async {
-                asset(
-                    "text/javascript; charset=utf-8",
-                    include_str!("../web/laser.js"),
-                )
-            }),
-        )
-        .route(
-            "/style.css",
-            get(|| async { asset("text/css; charset=utf-8", include_str!("../web/style.css")) }),
-        )
-        .route(
-            "/logo.svg",
-            get(|| async { asset("image/svg+xml", include_str!("../web/logo.svg")) }),
-        )
         .route("/api/status", get(status))
         .route(
             "/api/version",
             get(|| async { Json(serde_json::json!({"version": VERSION})) }),
         )
         .route("/api/update", get(update_check).post(update_start))
+        .route("/api/serial-ports", get(list_serial_ports))
+        .route("/api/materials", get(get_materials).post(save_materials))
         .route("/api/laser", get(laser_cached))
         .route("/api/laser/status", get(laser_status))
         .route("/api/laser/read", post(laser_read))
         .route("/api/laser/home", post(laser_home))
         .route("/api/laser/jog", post(laser_jog))
+        .route("/api/laser/console", post(laser_console))
+        .route("/api/laser/fire", post(laser_fire))
+        .route("/api/laser/realtime", post(laser_realtime))
+        .route("/api/laser/run-gcode", post(laser_run_gcode))
         .route(
             "/api/laser/frame",
             get(laser_frame_status).post(laser_frame_start),
@@ -252,7 +224,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/jobs/{id}/start", post(start))
         .route("/api/jobs/{id}/stop", post(stop))
         .route("/api/jobs/{id}/remove", post(remove))
-        .layer(DefaultBodyLimit::max(5 * 1024 * 1024))
+        .fallback(serve_spa)
+        .layer(DefaultBodyLimit::max(20 * 1024 * 1024))
         .layer(middleware::from_fn_with_state(app.clone(), same_origin))
         .with_state(app);
     let listener = tokio::net::TcpListener::bind(&bind).await?;
@@ -583,6 +556,7 @@ enum PhysicalLaserTest {
     Frame(LaserTest),
     Power(u32),
     Job(laser_export::LayeredJob),
+    Gcode(String),
 }
 
 async fn run_laser_test(app: App, test: PhysicalLaserTest) -> Result<Json<FrameResult>, ApiError> {
@@ -634,6 +608,9 @@ async fn run_laser_test(app: App, test: PhysicalLaserTest) -> Result<Json<FrameR
             }
             PhysicalLaserTest::Power(feed) => {
                 device.power_test(&app.0.laser_port, feed, &cancelled, &observe)
+            }
+            PhysicalLaserTest::Gcode(gcode) => {
+                device.run_gcode(&app.0.laser_port, &gcode, &cancelled, &observe)
             }
         };
         app.0.laser_frame.store(FRAME_IDLE, Ordering::Release);
@@ -1329,4 +1306,208 @@ impl App {
             eprintln!("Jobstatus kunne ikke gemmes: {failure}");
         }
     }
+}
+
+#[derive(RustEmbed)]
+#[folder = "frontend/dist/"]
+struct WebAssets;
+
+fn mime_for_path(path: &str) -> &'static str {
+    if path.ends_with(".html") {
+        "text/html; charset=utf-8"
+    } else if path.ends_with(".js") || path.ends_with(".mjs") {
+        "text/javascript; charset=utf-8"
+    } else if path.ends_with(".css") {
+        "text/css; charset=utf-8"
+    } else if path.ends_with(".svg") {
+        "image/svg+xml"
+    } else if path.ends_with(".png") {
+        "image/png"
+    } else if path.ends_with(".ico") {
+        "image/x-icon"
+    } else if path.ends_with(".json") {
+        "application/json; charset=utf-8"
+    } else if path.ends_with(".woff2") {
+        "font/woff2"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+async fn serve_spa(uri: Uri) -> Response {
+    let raw = uri.path().trim_start_matches('/');
+    let path = if raw.is_empty() { "index.html" } else { raw };
+    let (served_path, file) = match WebAssets::get(path) {
+        Some(f) => (path, f),
+        None => match WebAssets::get("index.html") {
+            Some(f) => ("index.html", f),
+            None => return (StatusCode::NOT_FOUND, "Frontend mangler").into_response(),
+        },
+    };
+    let cache = if served_path.starts_with("assets/") {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-store"
+    };
+    (
+        [
+            (header::CONTENT_TYPE, mime_for_path(served_path)),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::CACHE_CONTROL, cache),
+        ],
+        file.data.into_owned(),
+    )
+        .into_response()
+}
+
+#[derive(Deserialize)]
+struct ConsoleReq {
+    command: String,
+}
+
+#[derive(Serialize)]
+struct ConsoleResp {
+    lines: Vec<String>,
+    laser: LaserView,
+}
+
+async fn laser_console(
+    State(app): State<App>,
+    Json(req): Json<ConsoleReq>,
+) -> Result<Json<ConsoleResp>, ApiError> {
+    tokio::task::spawn_blocking(move || {
+        let mut device = app
+            .0
+            .laser
+            .try_lock()
+            .map_err(|_| error(StatusCode::CONFLICT, "Laseren er optaget."))?;
+        let lines = device
+            .console_command(&app.0.laser_port, &req.command)
+            .map_err(|e| error(StatusCode::CONFLICT, e.to_string()))?;
+        Ok(Json(ConsoleResp {
+            lines,
+            laser: app.laser_view(&device),
+        }))
+    })
+    .await
+    .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "Konsolkald fejlede."))?
+}
+
+#[derive(Deserialize)]
+struct FireReq {
+    on: bool,
+    #[serde(default = "default_fire_power")]
+    power: f64,
+}
+
+fn default_fire_power() -> f64 {
+    1.0
+}
+
+async fn laser_fire(
+    State(app): State<App>,
+    Json(req): Json<FireReq>,
+) -> Result<Json<LaserView>, ApiError> {
+    tokio::task::spawn_blocking(move || {
+        let mut device = app
+            .0
+            .laser
+            .try_lock()
+            .map_err(|_| error(StatusCode::CONFLICT, "Laseren er optaget."))?;
+        device
+            .fire(&app.0.laser_port, req.on, req.power)
+            .map_err(|e| error(StatusCode::CONFLICT, e.to_string()))?;
+        Ok(Json(app.laser_view(&device)))
+    })
+    .await
+    .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "Fire-kald fejlede."))?
+}
+
+#[derive(Deserialize)]
+struct RealtimeReq {
+    action: String,
+}
+
+async fn laser_realtime(
+    State(app): State<App>,
+    Json(req): Json<RealtimeReq>,
+) -> Result<Json<LaserView>, ApiError> {
+    tokio::task::spawn_blocking(move || {
+        let mut device = app
+            .0
+            .laser
+            .try_lock()
+            .map_err(|_| error(StatusCode::CONFLICT, "Laseren er optaget."))?;
+        device
+            .realtime_cmd(&app.0.laser_port, &req.action)
+            .map_err(|e| error(StatusCode::CONFLICT, e.to_string()))?;
+        Ok(Json(app.laser_view(&device)))
+    })
+    .await
+    .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "Realtidskald fejlede."))?
+}
+
+#[derive(Deserialize)]
+struct GcodeReq {
+    gcode: String,
+}
+
+async fn laser_run_gcode(
+    State(app): State<App>,
+    Json(req): Json<GcodeReq>,
+) -> Result<Json<FrameResult>, ApiError> {
+    run_laser_test(app, PhysicalLaserTest::Gcode(req.gcode)).await
+}
+
+async fn get_materials(State(app): State<App>) -> Result<Json<serde_json::Value>, ApiError> {
+    let path = app.0.data.join("materials.json");
+    match fs::read_to_string(&path) {
+        Ok(text) => {
+            let val: serde_json::Value =
+                serde_json::from_str(&text).unwrap_or_else(|_| serde_json::json!([]));
+            Ok(Json(val))
+        }
+        Err(_) => Ok(Json(serde_json::json!([]))),
+    }
+}
+
+async fn save_materials(
+    State(app): State<App>,
+    Json(val): Json<serde_json::Value>,
+) -> Result<StatusCode, ApiError> {
+    let path = app.0.data.join("materials.json");
+    let text = serde_json::to_string_pretty(&val)
+        .map_err(|e| error(StatusCode::BAD_REQUEST, e.to_string()))?;
+    fs::write(&path, text).map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Serialize)]
+struct SerialPortInfo {
+    path: String,
+    target: Option<String>,
+}
+
+async fn list_serial_ports() -> Json<Vec<SerialPortInfo>> {
+    let mut ports = Vec::new();
+    for dir in ["/dev/serial/by-id", "/dev"] {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = entry.file_name().to_string_lossy().to_string();
+                if dir == "/dev" && !name.starts_with("ttyUSB") && !name.starts_with("ttyACM") {
+                    continue;
+                }
+                let target = fs::read_link(&path)
+                    .ok()
+                    .map(|t| t.to_string_lossy().to_string());
+                ports.push(SerialPortInfo {
+                    path: path.to_string_lossy().to_string(),
+                    target,
+                });
+            }
+        }
+    }
+    ports.sort_by(|a, b| a.path.cmp(&b.path));
+    Json(ports)
 }

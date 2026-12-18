@@ -346,6 +346,142 @@ impl Session {
         }
     }
 
+    pub fn console_command(&mut self, path: &Path, command: &str) -> io::Result<Vec<String>> {
+        let cmd = command.trim();
+        if cmd.is_empty() {
+            return Ok(Vec::new());
+        }
+        if cmd == "?" {
+            let pos = self.status(path)?;
+            return Ok(vec![pos.raw]);
+        }
+        if cmd == "!" || cmd == "~" {
+            let port = self.port(path)?;
+            port.file.write_all(cmd.as_bytes())?;
+            std::thread::sleep(Duration::from_millis(80));
+            let pos = port.status()?;
+            self.position = Some(pos.clone());
+            return Ok(vec![pos.raw]);
+        }
+        let port = self.port(path)?;
+        let lines = port.query(cmd, Duration::from_secs(12))?;
+        if let Ok(pos) = port.status() {
+            self.position = Some(pos);
+        }
+        Ok(lines)
+    }
+
+    pub fn fire(&mut self, path: &Path, on: bool, power_percent: f64) -> io::Result<Position> {
+        let max_s = self
+            .profile
+            .as_ref()
+            .and_then(|p| p.settings.get(&30).copied())
+            .filter(|v| *v > 0.0)
+            .unwrap_or(1000.0);
+        let pct = power_percent.clamp(0.0, 10.0);
+        let port = self.port(path)?;
+        if on && pct > 0.0 {
+            let s_val = (max_s * (pct / 100.0)).round().max(1.0) as u32;
+            port.query(&format!("G1 F100 M3 S{s_val}"), Duration::from_secs(3))?;
+        } else {
+            port.query("M5 S0", Duration::from_secs(3))?;
+        }
+        let pos = port.status()?;
+        self.position = Some(pos.clone());
+        Ok(pos)
+    }
+
+    pub fn realtime_cmd(&mut self, path: &Path, action: &str) -> io::Result<Position> {
+        let byte: u8 = match action {
+            "pause" => b'!',
+            "resume" => b'~',
+            "reset" => 0x18,
+            _ => return Err(problem("Ukendt realtidskommando.")),
+        };
+        let pos = {
+            let port = self.port(path)?;
+            port.file.write_all(&[byte])?;
+            if byte == 0x18 {
+                std::thread::sleep(Duration::from_millis(400));
+                let _ = unsafe { libc::tcflush(port.file.as_raw_fd(), libc::TCIFLUSH) };
+            } else {
+                std::thread::sleep(Duration::from_millis(80));
+            }
+            port.status()?
+        };
+        if byte == 0x18 {
+            self.homed = false;
+        }
+        self.position = Some(pos.clone());
+        Ok(pos)
+    }
+
+    pub fn run_gcode(
+        &mut self,
+        path: &Path,
+        gcode: &str,
+        cancelled: &impl Fn() -> bool,
+        observe: &impl Fn(&Position, usize, usize),
+    ) -> io::Result<bool> {
+        let lines: Vec<&str> = gcode
+            .lines()
+            .map(|l| l.split(';').next().unwrap_or("").trim())
+            .filter(|l| !l.is_empty() && !l.starts_with('('))
+            .collect();
+        if lines.is_empty() {
+            return Err(problem("Ingen G-code kommandoer at afvikle."));
+        }
+        let start = self.status(path)?;
+        if start.state != "Idle" {
+            return Err(problem("Laseren står ikke i Idle. Vent eller nulstil først."));
+        }
+        let total = lines.len();
+        let mut last_pos = start;
+        let outcome: io::Result<bool> = {
+            let port = self.port(path)?;
+            let mut last_poll = Instant::now();
+            let mut stopped = false;
+            for (idx, line) in lines.iter().enumerate() {
+                if cancelled() {
+                    let _ = port.stop_power_test();
+                    stopped = true;
+                    break;
+                }
+                if let Err(err) = port.query(line, Duration::from_secs(30)) {
+                    let _ = port.stop_power_test();
+                    return Err(err);
+                }
+                if idx == 0 || idx + 1 == total || last_poll.elapsed() >= Duration::from_millis(250) {
+                    if let Ok(pos) = port.status() {
+                        observe(&pos, idx + 1, total);
+                        last_pos = pos;
+                    }
+                    last_poll = Instant::now();
+                }
+            }
+            if !stopped {
+                let _ = port.query("M5 S0", Duration::from_secs(3));
+                if let Ok(pos) = port.status() {
+                    observe(&pos, total, total);
+                    last_pos = pos;
+                }
+            }
+            Ok(stopped)
+        };
+        self.position = Some(last_pos);
+        match outcome {
+            Ok(false) => Ok(false),
+            Ok(true) => {
+                self.homed = false;
+                Ok(true)
+            }
+            Err(e) => {
+                self.homed = false;
+                Err(e)
+            }
+        }
+    }
+
     fn motion_area(&self) -> io::Result<([f64; 2], [f64; 2])> {
         let profile = self
             .profile

@@ -1,0 +1,99 @@
+import { LaserView, MaterialPreset, SystemStatus, ToolsStatus } from './types';
+
+async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers ?? {}),
+    },
+  });
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try {
+      const body = await res.json();
+      if (body?.error) msg = body.error;
+    } catch {
+      const txt = await res.text();
+      if (txt) msg = txt;
+    }
+    throw new Error(msg);
+  }
+  if (res.status === 204) return undefined as T;
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  getVersion: () => apiJson<{ version: string }>('/api/version'),
+  getStatus: () => apiJson<SystemStatus>('/api/status'),
+  getSerialPorts: () => apiJson<{ path: string; target: string | null }[]>('/api/serial-ports'),
+
+  // Laser
+  getLaser: () => apiJson<LaserView>('/api/laser'),
+  getLaserStatus: () => apiJson<LaserView>('/api/laser/status'),
+  readLaserProfile: () => apiJson<LaserView>('/api/laser/read', { method: 'POST' }),
+  homeLaser: () => apiJson<LaserView>('/api/laser/home', { method: 'POST' }),
+  jogLaser: (x: number, y: number, step: number) =>
+    apiJson<LaserView>('/api/laser/jog', {
+      method: 'POST',
+      body: JSON.stringify({ x, y, step }),
+    }),
+  consoleLaser: (command: string) =>
+    apiJson<{ lines: string[]; laser: LaserView }>('/api/laser/console', {
+      method: 'POST',
+      body: JSON.stringify({ command }),
+    }),
+  fireLaser: (on: boolean, power: number) =>
+    apiJson<LaserView>('/api/laser/fire', {
+      method: 'POST',
+      body: JSON.stringify({ on, power }),
+    }),
+  realtimeLaser: (action: 'pause' | 'resume' | 'reset') =>
+    apiJson<LaserView>('/api/laser/realtime', {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    }),
+  runLaserGcode: (gcode: string) =>
+    apiJson<{ stopped: boolean; laser: LaserView }>('/api/laser/run-gcode', {
+      method: 'POST',
+      body: JSON.stringify({ gcode }),
+    }),
+  stopLaserFrame: () => apiJson<void>('/api/laser/frame/stop', { method: 'POST' }),
+  getLaserFrameStatus: () => apiJson<Record<string, unknown>>('/api/laser/frame'),
+  runPowerTest: (feed: number) =>
+    apiJson<{ stopped: boolean; laser: LaserView }>('/api/laser/power-test', {
+      method: 'POST',
+      body: JSON.stringify({ feed }),
+    }),
+
+  // Tools & Camera
+  getTools: () => apiJson<ToolsStatus>('/api/laser/tools'),
+  setTool: (name: 'exhaust' | 'air', on: boolean) =>
+    apiJson<ToolsStatus>(`/api/laser/tools/${name}`, {
+      method: 'POST',
+      body: JSON.stringify({ on }),
+    }),
+
+  // Materials
+  getMaterials: () => apiJson<MaterialPreset[]>('/api/materials'),
+  saveMaterials: (materials: MaterialPreset[]) =>
+    apiJson<void>('/api/materials', {
+      method: 'POST',
+      body: JSON.stringify(materials),
+    }),
+
+  // Vinyl
+  importDesign: (svg: string, name: string) =>
+    apiJson<Record<string, unknown>>('/api/design', {
+      method: 'POST',
+      body: JSON.stringify({ kind: 'svg', name, content: svg }),
+    }),
+  addVinylJob: (payload: Record<string, unknown>) =>
+    apiJson<Record<string, unknown>>('/api/jobs', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  startVinylJob: (id: string) => apiJson<void>(`/api/jobs/${id}/start`, { method: 'POST' }),
+  stopVinylJob: (id: string) => apiJson<void>(`/api/jobs/${id}/stop`, { method: 'POST' }),
+  removeVinylJob: (id: string) => apiJson<void>(`/api/jobs/${id}/remove`, { method: 'POST' }),
+};

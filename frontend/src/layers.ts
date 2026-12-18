@@ -1,0 +1,165 @@
+import { LayerConfig, MaterialPreset, VinylConfig, LaserJobOptions } from './types';
+
+const PALETTE_COLORS: string[] = [
+  '#f8fafc', // C00 Hvid/Sort (kontrast på mørk baggrund)
+  '#3b82f6', // C01 Blå
+  '#ef4444', // C02 Rød
+  '#22c55e', // C03 Grøn
+  '#eab308', // C04 Gul
+  '#f97316', // C05 Orange
+  '#06b6d4', // C06 Cyan
+  '#d946ef', // C07 Magenta
+  '#a855f7', // C08 Lilla
+  '#14b8a6', // C09 Turkis
+  '#84cc16', // C10 Lime
+  '#f43f5e', // C11 Rosa
+  '#60a5fa', // C12 Lyseblå
+  '#fb923c', // C13 Rav
+  '#34d399', // C14 Mint
+  '#facc15', // C15 Solgul
+  '#c084fc', // C16 Lavendel
+  '#38bdf8', // C17 Himmelblå
+  '#fb7185', // C18 Koral
+  '#4ade80', // C19 Smaragd
+  '#fbbf24', // C20 Guld
+  '#818cf8', // C21 Indigo
+  '#2dd4bf', // C22 Havgrøn
+  '#a3e635', // C23 Æblegrøn
+  '#e879f9', // C24 Orkidé
+  '#94a3b8', // C25 Skifer
+  '#d6d3d1', // C26 Sten
+  '#fda4af', // C27 Fersken
+  '#67e8f9', // C28 Isblå
+  '#fde047', // C29 Citron
+];
+
+export function createDefaultLayers(): Record<number, LayerConfig> {
+  const layers: Record<number, LayerConfig> = {};
+  for (let i = 0; i < PALETTE_COLORS.length; i++) {
+    const code = `C${String(i).padStart(2, '0')}`;
+    const isFill = i === 1 || i === 4 || i === 7;
+    layers[i] = {
+      id: i,
+      code,
+      name: i === 0 ? 'Skæring' : i === 1 ? 'Gravering' : i === 2 ? 'Markering' : `Lag ${code}`,
+      color: PALETTE_COLORS[i],
+      mode: isFill ? 'fill' : 'line',
+      speed: i === 0 ? 350 : isFill ? 3000 : 1200,
+      power: i === 0 ? 85 : isFill ? 35 : 30,
+      minPower: 10,
+      passes: 1,
+      zStep: 0,
+      lineInterval: 0.15,
+      fillAngle: 0,
+      overscan: 3,
+      kerf: 0,
+      airAssist: i === 0,
+      output: true,
+      show: true,
+      tabsEnabled: false,
+      tabSpacing: 40,
+      tabSize: 1.0,
+    };
+  }
+  return layers;
+}
+
+export const DEFAULT_VINYL_CONFIG: VinylConfig = {
+  machineWidth: 1350,
+  foilPreset: '610',
+  areaX: 610,
+  areaY: 1000,
+  copies: 1,
+  columns: 1,
+  spacing: 5,
+  weed: 5,
+  overcut: 0.3,
+  insideFirst: true,
+  returnToOrigin: true,
+  mirrorX: false,
+};
+
+export const DEFAULT_LASER_OPTIONS: LaserJobOptions = {
+  startFrom: 'absolute',
+  originAnchor: 'bl',
+  bedWidth: 810,
+  bedHeight: 460,
+  maxS: 1000,
+  useM4: true,
+  returnToOrigin: true,
+};
+
+export const DEFAULT_MATERIALS: MaterialPreset[] = [
+  {
+    id: 'birch-3mm-cut',
+    material: 'Birkekrydsfiner',
+    thickness: '3 mm',
+    operation: 'Gennemskæring',
+    mode: 'line',
+    speed: 320,
+    power: 90,
+    passes: 1,
+    lineInterval: 0.15,
+    airAssist: true,
+  },
+  {
+    id: 'birch-3mm-engrave',
+    material: 'Birkekrydsfiner',
+    thickness: '3 mm',
+    operation: 'Mørk gravering (Fill)',
+    mode: 'fill',
+    speed: 3500,
+    power: 45,
+    passes: 1,
+    lineInterval: 0.12,
+    airAssist: false,
+  },
+  {
+    id: 'acrylic-3mm-cut',
+    material: 'Sort Akryl (PMMA)',
+    thickness: '3 mm',
+    operation: 'Skæring',
+    mode: 'line',
+    speed: 250,
+    power: 95,
+    passes: 2,
+    lineInterval: 0.15,
+    airAssist: true,
+  },
+  {
+    id: 'leather-2mm-engrave',
+    material: 'Læder',
+    thickness: '2 mm',
+    operation: 'Logo-gravering',
+    mode: 'fill',
+    speed: 4000,
+    power: 28,
+    passes: 1,
+    lineInterval: 0.14,
+    airAssist: false,
+  },
+  {
+    id: 'slate-engrave',
+    material: 'Skifer',
+    thickness: '5 mm',
+    operation: 'Hvid gravering',
+    mode: 'fill',
+    speed: 3000,
+    power: 55,
+    passes: 1,
+    lineInterval: 0.12,
+    airAssist: false,
+  },
+  {
+    id: 'cardboard-cut',
+    material: 'Bølgepap',
+    thickness: '3 mm',
+    operation: 'Hurtig skæring',
+    mode: 'line',
+    speed: 1200,
+    power: 55,
+    passes: 1,
+    lineInterval: 0.15,
+    airAssist: true,
+  },
+];

@@ -1,3 +1,4 @@
-/target/
-/.megacut/
-__pycache__/
+/target
+/.megacut
+/frontend/node_modules
+/frontend/dist

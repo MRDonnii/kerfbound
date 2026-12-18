@@ -1,0 +1,228 @@
+import React, { useState } from 'react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Crosshair,
+  Fan,
+  Flame,
+  Home,
+  Pause,
+  Play,
+  RotateCcw,
+  Square,
+  Wind,
+  Zap,
+} from 'lucide-react';
+import { LaserJobOptions, LaserView, OriginAnchor, StartFrom, ToolsStatus } from '../types';
+
+interface Props {
+  laser: LaserView | null;
+  tools: ToolsStatus | null;
+  options: LaserJobOptions;
+  busy: boolean;
+  onUpdateOptions: (patch: Partial<LaserJobOptions>) => void;
+  onHome: () => void;
+  onJog: (x: number, y: number, step: number) => void;
+  onFire: (on: boolean, power: number) => void;
+  onRealtime: (action: 'pause' | 'resume' | 'reset') => void;
+  onToggleTool: (name: 'exhaust' | 'air', on: boolean) => void;
+  onRunJob: () => void;
+  onStopJob: () => void;
+  onPowerTest: () => void;
+  onReadProfile: () => void;
+}
+
+const ANCHORS: OriginAnchor[] = ['tl', 'tc', 'tr', 'ml', 'mc', 'mr', 'bl', 'bc', 'br'];
+
+export const LaserControlPanel: React.FC<Props> = ({
+  laser,
+  tools,
+  options,
+  busy,
+  onUpdateOptions,
+  onHome,
+  onJog,
+  onFire,
+  onRealtime,
+  onToggleTool,
+  onRunJob,
+  onStopJob,
+  onPowerTest,
+  onReadProfile,
+}) => {
+  const [jogStep, setJogStep] = useState(10);
+  const [fireOn, setFireOn] = useState(false);
+  const [firePower, setFirePower] = useState(1.5);
+
+  const pos = laser?.position?.machine ?? [0, 0, 0];
+
+  const handleFireToggle = () => {
+    const next = !fireOn;
+    setFireOn(next);
+    onFire(next, firePower);
+  };
+
+  return (
+    <>
+      <div className="card">
+        <div className="card-title">
+          <span>Job-afvikling</span>
+          <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--text)' }}>
+            {laser?.position?.state || 'Offline'}
+          </span>
+        </div>
+
+        <div className="row">
+          <button className="btn btn-primary" style={{ flex: 1 }} disabled={busy} onClick={onRunJob}>
+            <Play size={14} /> Start job
+          </button>
+          <button className="btn" disabled={busy} onClick={() => onRealtime('pause')} title="Pause (!)">
+            <Pause size={14} />
+          </button>
+          <button className="btn" disabled={busy} onClick={() => onRealtime('resume')} title="Genoptag (~)">
+            <RotateCcw size={14} />
+          </button>
+          <button className="btn btn-danger" onClick={onStopJob} title="Stop øjeblikkeligt">
+            <Square size={14} /> Stop
+          </button>
+        </div>
+
+        <div className="row-between" style={{ marginTop: 4 }}>
+          <div className="field" style={{ flex: 1 }}>
+            <label>Start From (LightBurn)</label>
+            <select
+              value={options.startFrom}
+              onChange={(e) => onUpdateOptions({ startFrom: e.target.value as StartFrom })}
+            >
+              <option value="absolute">Absolute Coords</option>
+              <option value="user-origin">User Origin</option>
+              <option value="current">Current Position</option>
+            </select>
+          </div>
+          <div className="field">
+            <label>Job Origin</label>
+            <div className="origin-grid" title="9-punkts Job Origin">
+              {ANCHORS.map((a) => (
+                <button
+                  key={a}
+                  type="button"
+                  className={`origin-dot ${options.originAnchor === a ? 'active' : ''}`}
+                  onClick={() => onUpdateOptions({ originAnchor: a })}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-title">
+          <span>Flyt &amp; Position</span>
+          <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--text)' }}>
+            X:{pos[0].toFixed(1)} Y:{pos[1].toFixed(1)}
+          </span>
+        </div>
+
+        <div className="jog-grid">
+          <div />
+          <button className="jog-btn" disabled={busy} onClick={() => onJog(0, 1, jogStep)} title="Op (+Y)">
+            <ArrowUp size={16} />
+          </button>
+          <div />
+          <button className="jog-btn" disabled={busy} onClick={() => onJog(-1, 0, jogStep)} title="Venstre (-X)">
+            <ArrowLeft size={16} />
+          </button>
+          <button className="jog-btn" disabled={busy} onClick={onHome} title="Hjem ($H)">
+            <Home size={16} color="var(--accent)" />
+          </button>
+          <button className="jog-btn" disabled={busy} onClick={() => onJog(1, 0, jogStep)} title="Højre (+X)">
+            <ArrowRight size={16} />
+          </button>
+          <div />
+          <button className="jog-btn" disabled={busy} onClick={() => onJog(0, -1, jogStep)} title="Ned (-Y)">
+            <ArrowDown size={16} />
+          </button>
+          <div />
+        </div>
+
+        <div className="row" style={{ justifyContent: 'center', marginTop: 4 }}>
+          {[1, 5, 10, 50, 100].map((s) => (
+            <button
+              key={s}
+              type="button"
+              className={`btn ${jogStep === s ? 'btn-active' : ''}`}
+              style={{ padding: '3px 8px', fontSize: 11 }}
+              onClick={() => setJogStep(s)}
+            >
+              {s} mm
+            </button>
+          ))}
+        </div>
+
+        <div className="row-between" style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid var(--border)' }}>
+          <button
+            className={`btn ${fireOn ? 'btn-danger' : ''}`}
+            disabled={busy}
+            onClick={handleFireToggle}
+            title="Lav-effekt fokusprik (maks 10%)"
+          >
+            <Crosshair size={14} /> {fireOn ? 'Sluk fokus' : 'Fokus-prik'}
+          </button>
+          <label className="num-field">
+            Effekt %
+            <input
+              type="number"
+              min={0.5}
+              max={10}
+              step={0.5}
+              value={firePower}
+              onChange={(e) => setFirePower(Math.max(0.5, Math.min(10, Number(e.target.value) || 1)))}
+            />
+          </label>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-title">
+          <span>Værksted &amp; Udstyr</span>
+          <button className="btn btn-ghost" style={{ padding: '2px 6px', fontSize: 11 }} onClick={onReadProfile}>
+            Læs GRBL
+          </button>
+        </div>
+
+        <div className="row">
+          <button
+            className={`btn ${tools?.exhaust?.on ? 'btn-active' : ''}`}
+            style={{ flex: 1 }}
+            onClick={() => onToggleTool('exhaust', !tools?.exhaust?.on)}
+          >
+            <Fan size={14} /> Udsugning: {tools?.exhaust?.on ? 'Tændt' : 'Slukket'}
+          </button>
+          <button
+            className={`btn ${tools?.air?.on ? 'btn-active' : ''}`}
+            style={{ flex: 1 }}
+            onClick={() => onToggleTool('air', !tools?.air?.on)}
+          >
+            <Wind size={14} /> Air: {tools?.air?.on ? 'Tændt' : 'Slukket'}
+          </button>
+        </div>
+
+        <div className="row">
+          <button className="btn" style={{ flex: 1 }} disabled={busy} onClick={onPowerTest}>
+            <Flame size={14} /> Effekttest
+          </button>
+          <button
+            className="btn btn-danger"
+            style={{ flex: 1 }}
+            onClick={() => onRealtime('reset')}
+            title="GRBL Soft Reset (Ctrl-X)"
+          >
+            <Zap size={14} /> Nulstil GRBL
+          </button>
+        </div>
+      </div>
+    </>
+  );
+};

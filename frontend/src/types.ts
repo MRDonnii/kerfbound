@@ -1,0 +1,225 @@
+export type MachineMode = 'laser' | 'vinyl';
+
+export type ToolId =
+  | 'select'
+  | 'node'
+  | 'rect'
+  | 'ellipse'
+  | 'polygon'
+  | 'line'
+  | 'text'
+  | 'measure';
+
+export type LayerMode = 'line' | 'fill' | 'offset-fill' | 'image';
+
+export type StartFrom = 'absolute' | 'user-origin' | 'current';
+
+export type OriginAnchor =
+  | 'tl' | 'tc' | 'tr'
+  | 'ml' | 'mc' | 'mr'
+  | 'bl' | 'bc' | 'br';
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export interface Bounds {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  width: number;
+  height: number;
+}
+
+export interface BaseShape {
+  id: string;
+  name: string;
+  layerId: number; // 0..29 (C00..C29)
+  rotation: number; // degrees
+  locked?: boolean;
+  hidden?: boolean;
+}
+
+export interface RectShape extends BaseShape {
+  kind: 'rect';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  cornerRadius: number;
+}
+
+export interface EllipseShape extends BaseShape {
+  kind: 'ellipse';
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+}
+
+export interface PolygonShape extends BaseShape {
+  kind: 'polygon';
+  cx: number;
+  cy: number;
+  radius: number;
+  sides: number;
+}
+
+export interface LineShape extends BaseShape {
+  kind: 'line';
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+export interface PathShape extends BaseShape {
+  kind: 'path';
+  points: Point[];
+  closed: boolean;
+}
+
+export interface TextShape extends BaseShape {
+  kind: 'text';
+  x: number;
+  y: number;
+  text: string;
+  fontSize: number; // mm height
+  fontFamily: string;
+  letterSpacing: number;
+}
+
+export type CadShape =
+  | RectShape
+  | EllipseShape
+  | PolygonShape
+  | LineShape
+  | PathShape
+  | TextShape;
+
+export interface LayerConfig {
+  id: number;
+  code: string; // C00..C29
+  name: string;
+  color: string;
+  mode: LayerMode;
+  speed: number; // mm/min
+  power: number; // % (0..100)
+  minPower: number; // % (0..100)
+  passes: number;
+  zStep: number; // mm per pass
+  lineInterval: number; // mm (for fill)
+  fillAngle: number; // degrees
+  overscan: number; // % (0..20)
+  kerf: number; // mm (-2..2)
+  airAssist: boolean;
+  output: boolean;
+  show: boolean;
+  tabsEnabled: boolean;
+  tabSpacing: number; // mm
+  tabSize: number; // mm
+}
+
+export interface VinylConfig {
+  machineWidth: number;
+  foilPreset: string;
+  areaX: number;
+  areaY: number;
+  copies: number;
+  columns: number;
+  spacing: number;
+  weed: number;
+  overcut: number;
+  insideFirst: boolean;
+  returnToOrigin: boolean;
+  mirrorX: boolean;
+}
+
+export interface LaserJobOptions {
+  startFrom: StartFrom;
+  originAnchor: OriginAnchor;
+  bedWidth: number;
+  bedHeight: number;
+  maxS: number;
+  useM4: boolean;
+  returnToOrigin: boolean;
+}
+
+export interface MaterialPreset {
+  id: string;
+  material: string;
+  thickness: string;
+  operation: string;
+  mode: LayerMode;
+  speed: number;
+  power: number;
+  passes: number;
+  lineInterval: number;
+  airAssist: boolean;
+}
+
+export interface LaserPosition {
+  state: string;
+  machine: [number, number, number];
+  power: number;
+  raw: string;
+}
+
+export interface LaserProfile {
+  firmware: string;
+  settings: Record<string, number>;
+  reports: Record<string, string[]>;
+  read_at: number;
+}
+
+export interface LaserView {
+  connected: boolean;
+  homed: boolean;
+  port: string;
+  position: LaserPosition | null;
+  profile: LaserProfile | null;
+  frame_running?: boolean;
+  frame_live?: {
+    position: [number, number, number] | null;
+    completed: number;
+    total: number;
+    powered: boolean;
+    job: boolean;
+    trail: [number, number][];
+  };
+}
+
+export interface VinylJob {
+  id: string;
+  name: string;
+  stage: string;
+  progress: number;
+  total: number;
+  note?: string | null;
+}
+
+export interface SystemStatus {
+  version?: string;
+  connected: boolean;
+  simulate: boolean;
+  port: string;
+  jobs: VinylJob[];
+}
+
+export interface ToolsStatus {
+  exhaust?: { configured: boolean; on: boolean | null; label?: string };
+  air?: { configured: boolean; on: boolean | null; label?: string };
+  camera?: { configured: boolean };
+}
+
+export interface KerfboundProject {
+  format: 'kerfbound-v2';
+  name: string;
+  mode: MachineMode;
+  shapes: CadShape[];
+  layers: Record<number, LayerConfig>;
+  vinyl: VinylConfig;
+  laserOptions: LaserJobOptions;
+}
