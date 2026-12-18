@@ -74,6 +74,8 @@ import { CameraPanel } from './components/CameraPanel';
 import { GeneratorsModal } from './components/GeneratorsModal';
 import { ImageTraceModal } from './components/ImageTraceModal';
 import { AiPanel } from './components/AiPanel';
+import { CommandPalette, CommandItem } from './components/CommandPalette';
+import { ProjectsModal } from './components/ProjectsModal';
 import { HelpModal } from './components/HelpModal';
 import { SettingsModal } from './components/SettingsModal';
 import { CanvasContextMenu, ContextMenuState } from './components/CanvasContextMenu';
@@ -175,6 +177,8 @@ export const App: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pricingOpen, setPricingOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [projectsOpen, setProjectsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [remoteMode, setRemoteMode] = useState<boolean>(() => window.innerWidth < 820);
   const [generatorsOpen, setGeneratorsOpen] = useState(false);
@@ -307,6 +311,11 @@ export const App: React.FC = () => {
       if (e.key === 'F1') {
         e.preventDefault();
         openHelp();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
         return;
       }
       if (e.key === '?') {
@@ -1356,6 +1365,12 @@ export const App: React.FC = () => {
               <button type="button" className="btn btn-ghost" style={{ fontSize: 11.5, padding: '4px 8px' }} onClick={() => setGeneratorsOpen(true)}>
                 Generatorer
               </button>
+              <button type="button" className="btn btn-ghost" style={{ fontSize: 11.5, padding: '4px 8px' }} onClick={() => setProjectsOpen(true)}>
+                Pi-bibliotek
+              </button>
+              <button type="button" className="btn btn-ghost" style={{ fontSize: 11.5, padding: '4px 8px' }} onClick={() => setPaletteOpen(true)} title="Hurtigsøg (Ctrl+K)">
+                Ctrl+K
+              </button>
               <button type="button" className="btn btn-ghost" style={{ fontSize: 11.5, padding: '4px 8px' }} onClick={() => setRightTab('ai')}>
                 <Sparkles size={12} /> AI-hjælp
               </button>
@@ -1644,6 +1659,14 @@ export const App: React.FC = () => {
                     laserOptions={laserOptions}
                     vinylConfig={vinylConfig}
                     laser={laser}
+                    onApplyLayerPreset={(patch) => {
+                      setLayers((prev) => ({
+                        ...prev,
+                        [activeLayerId]: { ...prev[activeLayerId], ...patch },
+                      }));
+                      setRightTab('layers');
+                      notify(`Anvendte AI-forslag på lag C${String(activeLayerId).padStart(2, '0')} (${patch.speed} mm/min · ${patch.power}%)`);
+                    }}
                     onOpenAiSettings={() => setSettingsOpen(true)}
                   />
                 )}
@@ -1902,6 +1925,62 @@ export const App: React.FC = () => {
       )}
 
       {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
+
+      {projectsOpen && (
+        <ProjectsModal
+          currentProject={{
+            format: 'kerfbound-v2',
+            name: projectName,
+            mode,
+            shapes,
+            layers,
+            vinyl: vinylConfig,
+            laserOptions,
+            notes: projectNotes || undefined,
+          }}
+          onRenameProject={setProjectName}
+          onLoadProject={(data) => {
+            setProjectName(data.name || 'Projekt');
+            setMode(data.mode || 'laser');
+            commitShapes(data.shapes || []);
+            if (data.layers) setLayers(data.layers);
+            if (data.vinyl) setVinylConfig(data.vinyl);
+            if (data.laserOptions) setLaserOptions(data.laserOptions);
+            setProjectNotes(data.notes || '');
+            try { localStorage.setItem('kerfbound.notes', data.notes || ''); } catch { /* ignore */ }
+            setSelectedIds([]);
+            setZoomFitNonce((n) => n + 1);
+            notify(`Åbnede fra Pi: ${data.name}`);
+          }}
+          onNotify={notify}
+          onClose={() => setProjectsOpen(false)}
+        />
+      )}
+
+      {paletteOpen && (
+        <CommandPalette
+          items={[
+            { id: 'proj-pi', group: 'Projekt', label: 'Åbn / Gem i Pi-bibliotek', hint: 'Synk PC/iPad', run: () => setProjectsOpen(true) },
+            { id: 'proj-new', group: 'Projekt', label: 'Nyt projekt / Skabeloner', run: () => setTemplatesOpen(true) },
+            { id: 'proj-save', group: 'Projekt', label: 'Download .kerfbound fil', run: handleSaveProject },
+            { id: 'open-gen', group: 'Værktøj', label: 'Åbn Generatorer (Box, Test, QR, Stregkode...)', run: () => setGeneratorsOpen(true) },
+            { id: 'open-preview', group: 'Kørsel', label: 'Forhåndsvisning / Pre-flight tjek', run: handleOpenPreview },
+            { id: 'open-ai', group: 'AI', label: 'Åbn AI Værksteds-hjælper', run: () => setRightTab('ai') },
+            { id: 'open-price', group: 'Værksted', label: 'Pris- & Tilbudsberegner', run: () => setPricingOpen(true) },
+            { id: 'open-settings', group: 'System', label: 'Indstillinger (Maskiner, AI, GRBL, Kamera)', run: () => setSettingsOpen(true) },
+            { id: 'open-net', group: 'System', label: 'Netværk (Fast IP / DHCP)', run: () => setNetworkOpen(true) },
+            { id: 'open-help', group: 'Hjælp', label: 'Åbn guide', hint: 'F1', run: () => openHelp() },
+            ...machines.map((m): CommandItem => ({
+              id: `m-${m.id}`,
+              group: m.kind === 'laser' ? 'Laser' : 'Vinyl',
+              label: `Skift til ${m.name}`,
+              hint: `${m.widthMm}×${m.heightMm} mm`,
+              run: () => handleSelectMachine(m),
+            })),
+          ]}
+          onClose={() => setPaletteOpen(false)}
+        />
+      )}
 
       {templatesOpen && (
         <TemplatesModal

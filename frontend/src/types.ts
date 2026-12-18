@@ -389,3 +389,12 @@ export interface AiChatResponse {
   provider: string;
   model: string;
 }
+
+export interface PiProjectSummary {
+  id: string;
+  name: string;
+  mode: MachineMode;
+  shape_count: number;
+  notes: string;
+  updated_at: number;
+}

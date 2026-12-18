@@ -10,7 +10,31 @@ interface Props {
   laserOptions: LaserJobOptions;
   vinylConfig: VinylConfig;
   laser: LaserView | null;
+  onApplyLayerPreset?: (patch: Partial<LayerConfig>) => void;
   onOpenAiSettings: () => void;
+}
+
+function parseLayerSuggestion(text: string): Partial<LayerConfig> | null {
+  const m = text.match(/```json\s*([\s\S]*?)```/i) || text.match(/\{[^{}]*"speed"\s*:\s*\d+[^{}]*\}/i);
+  const raw = m ? (m[1] ?? m[0]) : null;
+  if (!raw) return null;
+  try {
+    const obj = JSON.parse(raw);
+    const speed = Number(obj.speed);
+    const power = Number(obj.power);
+    if (!Number.isFinite(speed) || !Number.isFinite(power)) return null;
+    const mode = obj.mode === 'fill' || obj.mode === 'line' || obj.mode === 'offset_fill' ? obj.mode : 'line';
+    return {
+      mode,
+      speed: Math.max(50, Math.min(20000, Math.round(speed))),
+      power: Math.max(1, Math.min(100, Math.round(power))),
+      passes: Math.max(1, Math.min(20, Math.round(Number(obj.passes) || 1))),
+      airAssist: typeof obj.airAssist === 'boolean' ? obj.airAssist : true,
+      name: typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : undefined,
+    };
+  } catch {
+    return null;
+  }
 }
 
 interface ChatMsg {
@@ -35,6 +59,7 @@ export const AiPanel: React.FC<Props> = ({
   laserOptions,
   vinylConfig,
   laser,
+  onApplyLayerPreset,
   onOpenAiSettings,
 }) => {
   const [cfg, setCfg] = useState<AiConfig | null>(null);
@@ -219,7 +244,7 @@ export const AiPanel: React.FC<Props> = ({
           if (!mat) return;
           ask(
             mode === 'laser'
-              ? `Giv mig præcise start-indstillinger (gravering + skæring: hastighed mm/min, effekt %, passes, air assist, tabs og fokus-tip) til "${mat}" på min GRBL-laser. Nævn kort sikkerhed hvis relevant.`
+              ? `Giv mig præcise start-indstillinger (gravering + skæring: hastighed mm/min, effekt %, passes, air assist, tabs og fokus-tip) til "${mat}" på min GRBL-laser. Nævn kort sikkerhed hvis relevant. Afslut med én kompakt \`\`\`json\`\`\`-blok for den vigtigste indstilling med felterne: {"name":"${mat}","mode":"line","speed":600,"power":80,"passes":1,"airAssist":true}.`
               : `Giv mig præcise skære-indstillinger (overcut, blade offset, spejlvending, knivvinkel og afpilningstips) til "${mat}" på min vinylplotter.`,
           );
         }}
@@ -350,23 +375,39 @@ export const AiPanel: React.FC<Props> = ({
           >
             {m.text}
             {(m.meta || m.role === 'assistant') && (
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4, gap: 6 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4, gap: 6, flexWrap: 'wrap' }}>
                 <span style={{ fontSize: 9.5, opacity: 0.55 }}>{m.meta ?? ''}</span>
-                {m.role === 'assistant' && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    style={{ fontSize: 9.5, padding: '2px 5px', opacity: 0.8 }}
-                    onClick={() => {
-                      navigator.clipboard?.writeText(m.text).then(() => {
-                        setCopiedIdx(i);
-                        setTimeout(() => setCopiedIdx(null), 1500);
-                      }).catch(() => {});
-                    }}
-                  >
-                    <Copy size={10} /> {copiedIdx === i ? 'Kopieret' : 'Kopiér'}
-                  </button>
-                )}
+                <div style={{ display: 'flex', gap: 4 }}>
+                  {m.role === 'assistant' && mode === 'laser' && onApplyLayerPreset && (() => {
+                    const parsed = parseLayerSuggestion(m.text);
+                    if (!parsed) return null;
+                    return (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        style={{ fontSize: 9.5, padding: '2px 6px' }}
+                        onClick={() => onApplyLayerPreset(parsed)}
+                      >
+                        Anvend på aktivt lag
+                      </button>
+                    );
+                  })()}
+                  {m.role === 'assistant' && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      style={{ fontSize: 9.5, padding: '2px 5px', opacity: 0.8 }}
+                      onClick={() => {
+                        navigator.clipboard?.writeText(m.text).then(() => {
+                          setCopiedIdx(i);
+                          setTimeout(() => setCopiedIdx(null), 1500);
+                        }).catch(() => {});
+                      }}
+                    >
+                      <Copy size={10} /> {copiedIdx === i ? 'Kopieret' : 'Kopiér'}
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>

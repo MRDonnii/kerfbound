@@ -206,6 +206,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/ai/config", get(get_ai_config).post(save_ai_config))
         .route("/api/ai/models", get(get_ai_models))
         .route("/api/ai/chat", post(ai_chat))
+        .route("/api/projects", get(list_projects).post(save_project))
+        .route("/api/projects/{id}", get(get_project).delete(delete_project))
         .route("/api/laser", get(laser_cached))
         .route("/api/laser/status", get(laser_status))
         .route("/api/laser/read", post(laser_read))
@@ -1810,4 +1812,135 @@ async fn ai_chat(
         .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "AI-kald fejlede."))?
         .map(Json)
         .map_err(|e| error(StatusCode::BAD_GATEWAY, e))
+}
+
+fn sanitize_project_id(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(64)
+        .collect()
+}
+
+fn projects_dir(data: &std::path::Path) -> std::path::PathBuf {
+    let d = data.join("projects");
+    let _ = fs::create_dir_all(&d);
+    d
+}
+
+#[derive(Serialize)]
+struct ProjectSummary {
+    id: String,
+    name: String,
+    mode: String,
+    shape_count: usize,
+    notes: String,
+    updated_at: u64,
+}
+
+async fn list_projects(State(app): State<App>) -> Json<Vec<ProjectSummary>> {
+    let dir = projects_dir(&app.0.data);
+    let mut items = Vec::new();
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(&path) else { continue };
+            let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+            let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+            let updated_at = entry
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            items.push(ProjectSummary {
+                id,
+                name: val.get("name").and_then(|v| v.as_str()).unwrap_or("Unavngivet").to_string(),
+                mode: val.get("mode").and_then(|v| v.as_str()).unwrap_or("laser").to_string(),
+                shape_count: val.get("shapes").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0),
+                notes: val.get("notes").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                updated_at,
+            });
+        }
+    }
+    items.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    Json(items)
+}
+
+async fn save_project(
+    State(app): State<App>,
+    Json(mut val): Json<serde_json::Value>,
+) -> Result<Json<ProjectSummary>, ApiError> {
+    let raw_id = val
+        .get("id")
+        .and_then(|v| v.as_str())
+        .map(sanitize_project_id)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            let name = val.get("name").and_then(|v| v.as_str()).unwrap_or("projekt");
+            let slug: String = name
+                .to_lowercase()
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                .take(32)
+                .collect();
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            format!("{}-{ts}", slug.trim_matches('-'))
+        });
+    let id = sanitize_project_id(&raw_id);
+    if id.is_empty() {
+        return Err(error(StatusCode::BAD_REQUEST, "Ugyldigt projekt-ID."));
+    }
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert("id".to_string(), serde_json::json!(id));
+    }
+    let dir = projects_dir(&app.0.data);
+    let path = dir.join(format!("{id}.json"));
+    let text = serde_json::to_string_pretty(&val)
+        .map_err(|e| error(StatusCode::BAD_REQUEST, e.to_string()))?;
+    fs::write(&path, text).map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let updated_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    Ok(Json(ProjectSummary {
+        id,
+        name: val.get("name").and_then(|v| v.as_str()).unwrap_or("Unavngivet").to_string(),
+        mode: val.get("mode").and_then(|v| v.as_str()).unwrap_or("laser").to_string(),
+        shape_count: val.get("shapes").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0),
+        notes: val.get("notes").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        updated_at,
+    }))
+}
+
+async fn get_project(
+    State(app): State<App>,
+    Path(raw_id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let id = sanitize_project_id(&raw_id);
+    let path = projects_dir(&app.0.data).join(format!("{id}.json"));
+    let text = fs::read_to_string(&path)
+        .map_err(|_| error(StatusCode::NOT_FOUND, "Projekt ikke fundet."))?;
+    let val: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(val))
+}
+
+async fn delete_project(
+    State(app): State<App>,
+    Path(raw_id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let id = sanitize_project_id(&raw_id);
+    let path = projects_dir(&app.0.data).join(format!("{id}.json"));
+    if path.exists() {
+        fs::remove_file(&path)
+            .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    }
+    Ok(StatusCode::NO_CONTENT)
 }

@@ -198,4 +198,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(req),
     }),
+  listProjects: () => apiJson<import('./types').PiProjectSummary[]>('/api/projects'),
+  saveProjectToPi: (proj: import('./types').KerfboundProject & { id?: string }) =>
+    apiJson<import('./types').PiProjectSummary>('/api/projects', {
+      method: 'POST',
+      body: JSON.stringify(proj),
+    }),
+  getProjectFromPi: (id: string) =>
+    apiJson<import('./types').KerfboundProject & { id?: string }>(`/api/projects/${encodeURIComponent(id)}`),
+  deleteProjectFromPi: (id: string) =>
+    apiJson<void>(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };
