@@ -247,7 +247,8 @@ export const App: React.FC = () => {
     api.getVersion().then((v) => setVersion(v.version)).catch(() => {});
     api.getNetwork().then(setNetwork).catch(() => {});
     api.getFonts().then((f) => {
-      if (Array.isArray(f?.families)) setFontFamilies(f.families);
+      if (Array.isArray(f)) setFontFamilies(f);
+      else if (Array.isArray(f?.families)) setFontFamilies(f.families);
     }).catch(() => {});
     api.getVinylArchive().then((jobs) => {
       if (Array.isArray(jobs)) setParkedVinylJobs(jobs);

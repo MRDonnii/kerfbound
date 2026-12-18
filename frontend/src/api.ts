@@ -106,7 +106,7 @@ export const api = {
     }),
 
   // Fonts & TrueType vector text + Vinyl Design
-  getFonts: () => apiJson<{ families: string[] }>('/api/fonts'),
+  getFonts: () => apiJson<string[] | { families?: string[] }>('/api/fonts'),
   textToPaths: (text: string, family: string, bold = false, italic = false) =>
     apiJson<{ paths: [number, number][][]; width: number; height: number }>('/api/design', {
       method: 'POST',
