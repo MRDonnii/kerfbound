@@ -305,6 +305,7 @@ export interface VinylJob {
 export interface SystemStatus {
   version?: string;
   connected: boolean;
+  laser_connected?: boolean;
   simulate: boolean;
   port: string;
   jobs: VinylJob[];

@@ -158,6 +158,7 @@ export const App: React.FC = () => {
   const [materials, setMaterials] = useState<MaterialPreset[]>(DEFAULT_MATERIALS);
   const [machines, setMachines] = useState<MachineProfile[]>(DEFAULT_MACHINES);
   const [activeMachineId, setActiveMachineId] = useState<string>(DEFAULT_MACHINES[0].id);
+  const [showAllMachines, setShowAllMachines] = useState(false);
   const [fontFamilies, setFontFamilies] = useState<string[]>([]);
 
   // Live hardware states
@@ -886,9 +887,12 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleSelectMachine = useCallback((m: MachineProfile) => {
+  const applyMachineProfile = useCallback((m: MachineProfile, silent = false) => {
     setActiveMachineId(m.id);
     setMode(m.kind);
+    try {
+      localStorage.setItem(`kerfbound.lastMachine.${m.kind}`, m.id);
+    } catch { /* ignore */ }
     if (m.kind === 'laser') {
       setLaserOptions((prev) => ({
         ...prev,
@@ -905,8 +909,35 @@ export const App: React.FC = () => {
       }));
     }
     setZoomFitNonce((n) => n + 1);
-    notify(`Skiftede til ${m.name}`);
+    if (!silent) notify(`Skiftede til ${m.name}`);
   }, [notify]);
+
+  const handleSelectMachine = useCallback((m: MachineProfile) => {
+    applyMachineProfile(m, false);
+  }, [applyMachineProfile]);
+
+  // Auto-switch to the connected machine when only one machine type is plugged in
+  useEffect(() => {
+    if (showAllMachines) return;
+    const laserConn = Boolean(laser?.connected || vinylStatus?.laser_connected);
+    const vinylConn = Boolean(vinylStatus?.connected);
+    const onlyKind: MachineMode | null =
+      laserConn && !vinylConn ? 'laser' : vinylConn && !laserConn ? 'vinyl' : null;
+    if (!onlyKind) return;
+    const current = machines.find((m) => m.id === activeMachineId);
+    if (mode === onlyKind && current?.kind === onlyKind) return;
+    let preferredId: string | null = null;
+    try {
+      preferredId = localStorage.getItem(`kerfbound.lastMachine.${onlyKind}`);
+    } catch { /* ignore */ }
+    const target =
+      (preferredId ? machines.find((m) => m.id === preferredId && m.kind === onlyKind) : undefined) ||
+      machines.find((m) => m.kind === onlyKind);
+    if (target) {
+      applyMachineProfile(target, true);
+      notify(`Tilsluttet maskine fundet: ${target.name}`);
+    }
+  }, [laser, vinylStatus, showAllMachines, machines, activeMachineId, mode, applyMachineProfile, notify]);
 
   const handleUploadFont = async (file: File) => {
     try {
@@ -1204,6 +1235,8 @@ export const App: React.FC = () => {
         mode={mode}
         machines={machines}
         activeMachineId={activeMachineId}
+        showAllMachines={showAllMachines}
+        onToggleShowAllMachines={() => setShowAllMachines((v) => !v)}
         onSelectMachine={handleSelectMachine}
         onModeChange={(nextMode) => {
           setMode(nextMode);
