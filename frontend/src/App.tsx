@@ -75,6 +75,7 @@ import { GeneratorsModal } from './components/GeneratorsModal';
 import { ImageTraceModal } from './components/ImageTraceModal';
 import { AiPanel } from './components/AiPanel';
 import { CommandPalette, CommandItem } from './components/CommandPalette';
+import { PreflightModal } from './components/PreflightModal';
 import { ProjectsModal } from './components/ProjectsModal';
 import { HelpModal } from './components/HelpModal';
 import { SettingsModal } from './components/SettingsModal';
@@ -178,6 +179,7 @@ export const App: React.FC = () => {
   const [pricingOpen, setPricingOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(false);
+  const [preflightOpen, setPreflightOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [remoteMode, setRemoteMode] = useState<boolean>(() => window.innerWidth < 820);
@@ -1269,6 +1271,8 @@ export const App: React.FC = () => {
         projectName={projectName}
         onNewProject={() => setTemplatesOpen(true)}
         onOpenProject={handleOpenProject}
+        onOpenPiProjects={() => setProjectsOpen(true)}
+        onOpenPreflight={() => setPreflightOpen(true)}
         onSaveProject={handleSaveProject}
         onImportSvg={handleImportSvg}
         onImportImage={handleImportImage}
@@ -1667,6 +1671,26 @@ export const App: React.FC = () => {
                       setRightTab('layers');
                       notify(`Anvendte AI-forslag på lag C${String(activeLayerId).padStart(2, '0')} (${patch.speed} mm/min · ${patch.power}%)`);
                     }}
+                    onInsertText={(txt) => {
+                      const cx = Math.round(laserOptions.bedWidth / 2);
+                      const cy = Math.round(laserOptions.bedHeight / 2);
+                      const s: CadShape = {
+                        id: uid(),
+                        kind: 'text',
+                        name: txt.slice(0, 24),
+                        layerId: activeLayerId,
+                        x: cx - Math.min(80, txt.length * 4),
+                        y: cy - 10,
+                        text: txt,
+                        fontSize: 18,
+                        fontFamily: fontFamilies[0] || 'sans-serif',
+                        letterSpacing: 0,
+                        rotation: 0,
+                      };
+                      commitShapes([...shapes, s]);
+                      setSelectedIds([s.id]);
+                      notify(`Indsatte AI-tekst: "${txt}"`);
+                    }}
                     onOpenAiSettings={() => setSettingsOpen(true)}
                   />
                 )}
@@ -1698,6 +1722,24 @@ export const App: React.FC = () => {
                     laserOptions={laserOptions}
                     vinylConfig={vinylConfig}
                     laser={laser}
+                    onInsertText={(txt) => {
+                      const s: CadShape = {
+                        id: uid(),
+                        kind: 'text',
+                        name: txt.slice(0, 24),
+                        layerId: activeLayerId,
+                        x: 20,
+                        y: 40,
+                        text: txt,
+                        fontSize: 28,
+                        fontFamily: fontFamilies[0] || 'sans-serif',
+                        letterSpacing: 0,
+                        rotation: 0,
+                      };
+                      commitShapes([...shapes, s]);
+                      setSelectedIds([s.id]);
+                      notify(`Indsatte AI-tekst: "${txt}"`);
+                    }}
                     onOpenAiSettings={() => setSettingsOpen(true)}
                   />
                 </div>
@@ -1926,6 +1968,47 @@ export const App: React.FC = () => {
 
       {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
 
+      {preflightOpen && (
+        <PreflightModal
+          mode={mode}
+          shapes={shapes}
+          layers={layers}
+          laserOptions={laserOptions}
+          vinylConfig={vinylConfig}
+          laser={laser}
+          vinyl={vinylStatus}
+          onEnableAirAssist={() => {
+            setLayers((prev) => {
+              const next = { ...prev };
+              const ids = Array.from(new Set(shapes.filter((s) => !s.hidden).map((s) => s.layerId)));
+              for (const id of ids) {
+                if (next[id] && next[id].mode === 'line' && next[id].power >= 65) {
+                  next[id] = { ...next[id], airAssist: true };
+                }
+              }
+              return next;
+            });
+            notify('Slog Air Assist til på aktive skærelag');
+          }}
+          onEnableTabs={() => {
+            setLayers((prev) => {
+              const next = { ...prev };
+              const ids = Array.from(new Set(shapes.filter((s) => !s.hidden).map((s) => s.layerId)));
+              for (const id of ids) {
+                if (next[id] && next[id].mode === 'line' && next[id].power >= 65) {
+                  next[id] = { ...next[id], tabsEnabled: true };
+                }
+              }
+              return next;
+            });
+            notify('Slog Tabs til på aktive skærelag');
+          }}
+          onToggleMirror={() => setVinylConfig((prev) => ({ ...prev, mirrorX: !prev.mirrorX }))}
+          onOpenPreview={handleOpenPreview}
+          onClose={() => setPreflightOpen(false)}
+        />
+      )}
+
       {projectsOpen && (
         <ProjectsModal
           currentProject={{
@@ -1961,6 +2044,7 @@ export const App: React.FC = () => {
         <CommandPalette
           items={[
             { id: 'proj-pi', group: 'Projekt', label: 'Åbn / Gem i Pi-bibliotek', hint: 'Synk PC/iPad', run: () => setProjectsOpen(true) },
+            { id: 'open-preflight', group: 'Tjek', label: 'Kør Pre-flight kvalitetstjek', run: () => setPreflightOpen(true) },
             { id: 'proj-new', group: 'Projekt', label: 'Nyt projekt / Skabeloner', run: () => setTemplatesOpen(true) },
             { id: 'proj-save', group: 'Projekt', label: 'Download .kerfbound fil', run: handleSaveProject },
             { id: 'open-gen', group: 'Værktøj', label: 'Åbn Generatorer (Box, Test, QR, Stregkode...)', run: () => setGeneratorsOpen(true) },

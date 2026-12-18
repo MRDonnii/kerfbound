@@ -15,6 +15,7 @@ import {
   Save,
   Scissors,
   Settings,
+  ShieldCheck,
   Smartphone,
   Sparkles,
   Upload,
@@ -30,6 +31,8 @@ interface Props {
   projectName: string;
   onNewProject: () => void;
   onOpenProject: (file: File) => void;
+  onOpenPiProjects: () => void;
+  onOpenPreflight: () => void;
   onSaveProject: () => void;
   onImportSvg: (file: File) => void;
   onImportImage: (file: File) => void;
@@ -62,6 +65,8 @@ export const TopBar: React.FC<Props> = ({
   projectName,
   onNewProject,
   onOpenProject,
+  onOpenPiProjects,
+  onOpenPreflight,
   onSaveProject,
   onImportSvg,
   onImportImage,
@@ -160,6 +165,12 @@ export const TopBar: React.FC<Props> = ({
         </button>
         <button className="btn btn-ghost" onClick={onSaveProject} title="Gem projekt">
           <Save size={14} /> Gem
+        </button>
+        <button className="btn btn-ghost" onClick={onOpenPiProjects} title="Åbn / Gem projekter centralt på Pi'en (PC & iPad)">
+          <FolderOpen size={14} /> Pi-bib.
+        </button>
+        <button className="btn btn-ghost" onClick={onOpenPreflight} title="Kør Pre-flight kvalitetstjek før start">
+          <ShieldCheck size={14} /> Tjek
         </button>
         <button
           className="btn"

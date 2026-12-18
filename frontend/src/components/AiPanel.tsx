@@ -11,6 +11,7 @@ interface Props {
   vinylConfig: VinylConfig;
   laser: LaserView | null;
   onApplyLayerPreset?: (patch: Partial<LayerConfig>) => void;
+  onInsertText?: (text: string) => void;
   onOpenAiSettings: () => void;
 }
 
@@ -60,6 +61,7 @@ export const AiPanel: React.FC<Props> = ({
   vinylConfig,
   laser,
   onApplyLayerPreset,
+  onInsertText,
   onOpenAiSettings,
 }) => {
   const [cfg, setCfg] = useState<AiConfig | null>(null);
@@ -392,6 +394,24 @@ export const AiPanel: React.FC<Props> = ({
                       </button>
                     );
                   })()}
+                  {m.role === 'assistant' && onInsertText && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      style={{ fontSize: 9.5, padding: '2px 5px', opacity: 0.85 }}
+                      title="Indsæt AI-svarets første linje som tekst på canvas"
+                      onClick={() => {
+                        const line = m.text
+                          .replace(/```[\s\S]*?```/g, '')
+                          .split('\n')
+                          .map((l) => l.replace(/^[-*•\d.)\s"]+/, '').replace(/["]+$/, '').trim())
+                          .find((l) => l.length > 0 && l.length <= 60);
+                        if (line) onInsertText(line);
+                      }}
+                    >
+                      + Indsæt tekst
+                    </button>
+                  )}
                   {m.role === 'assistant' && (
                     <button
                       type="button"
