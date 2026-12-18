@@ -22,6 +22,10 @@ export const ProjectsModal: React.FC<Props> = ({
   const [query, setQuery] = useState('');
   const [saveName, setSaveName] = useState(currentProject.name);
   const [busy, setBusy] = useState(false);
+  const ckKey = `kerfbound.checkpoints.${currentProject.name}`;
+  const [checkpoints, setCheckpoints] = useState<{ ts: number; label: string; project: KerfboundProject }[]>(() => {
+    try { return JSON.parse(localStorage.getItem(ckKey) || '[]'); } catch { return []; }
+  });
 
   const refresh = () => {
     api.listProjects().then(setItems).catch(() => {});
@@ -117,6 +121,44 @@ export const ProjectsModal: React.FC<Props> = ({
             <div style={{ fontSize: 11, opacity: 0.72 }}>
               Kan åbnes direkte fra både pc, Mac og iPad ude i værkstedet ({currentProject.shapes.length} objekter).
             </div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingTop: 6, borderTop: '1px solid var(--border)' }}>
+              <span style={{ fontSize: 11, opacity: 0.78 }}>Lokale snapshots ({checkpoints.length}/5):</span>
+              <button
+                type="button"
+                className="btn"
+                style={{ fontSize: 11, padding: '3px 8px' }}
+                onClick={() => {
+                  const label = window.prompt('Navn på snapshot:', `Før ændring (${currentProject.shapes.length} obj.)`);
+                  if (!label?.trim()) return;
+                  const next = [{ ts: Date.now(), label: label.trim(), project: currentProject }, ...checkpoints].slice(0, 5);
+                  setCheckpoints(next);
+                  try { localStorage.setItem(ckKey, JSON.stringify(next)); } catch { /* ignore */ }
+                  onNotify(`Gemte snapshot: ${label.trim()}`);
+                }}
+              >
+                + Gem snapshot
+              </button>
+            </div>
+            {checkpoints.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {checkpoints.map((cp) => (
+                  <div key={cp.ts} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, opacity: 0.88 }}>
+                    <span>• {cp.label} <span style={{ opacity: 0.55 }}>({new Date(cp.ts).toLocaleTimeString('da-DK')})</span></span>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      style={{ fontSize: 10.5, padding: '2px 6px' }}
+                      onClick={() => {
+                        onLoadProject(cp.project);
+                        onClose();
+                      }}
+                    >
+                      Gendan
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="card">

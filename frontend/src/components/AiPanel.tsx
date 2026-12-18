@@ -12,6 +12,7 @@ interface Props {
   laser: LaserView | null;
   onApplyLayerPreset?: (patch: Partial<LayerConfig>) => void;
   onInsertText?: (text: string) => void;
+  onInsertSvg?: (svg: string, label: string) => void;
   onOpenAiSettings: () => void;
 }
 
@@ -62,6 +63,7 @@ export const AiPanel: React.FC<Props> = ({
   laser,
   onApplyLayerPreset,
   onInsertText,
+  onInsertSvg,
   onOpenAiSettings,
 }) => {
   const [cfg, setCfg] = useState<AiConfig | null>(null);
@@ -332,6 +334,24 @@ export const AiPanel: React.FC<Props> = ({
         onChange={handleImagePick}
       />
 
+      {onInsertSvg && (
+        <button
+          type="button"
+          className="btn"
+          disabled={busy}
+          style={{ fontSize: 11, padding: '6px 8px', justifyContent: 'center' }}
+          onClick={() => {
+            const desc = window.prompt('Beskriv figuren du vil tegne (fx: hjerte med hul i toppen til nøglering):');
+            if (!desc?.trim()) return;
+            ask(
+              `Tegn en enkel, skæreklar sort-streg SVG-vektor for: "${desc.trim()}". Returnér KUN én ren \`\`\`svg\`\`\`-blok med viewBox="0 0 100 100", fill="none", stroke="#000", stroke-width="1". Ingen forklaring.`,
+            );
+          }}
+        >
+          <Sparkles size={13} /> Tegn figur med AI (SVG)
+        </button>
+      )}
+
       <div
         style={{
           flex: '1 1 auto',
@@ -394,6 +414,19 @@ export const AiPanel: React.FC<Props> = ({
                       </button>
                     );
                   })()}
+                  {m.role === 'assistant' && onInsertSvg && m.text.includes('<svg') && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ fontSize: 9.5, padding: '2px 6px' }}
+                      onClick={() => {
+                        const match = m.text.match(/<svg[\s\S]*?<\/svg>/i);
+                        if (match) onInsertSvg(match[0], 'AI-figur.svg');
+                      }}
+                    >
+                      + Indsæt SVG
+                    </button>
+                  )}
                   {m.role === 'assistant' && onInsertText && (
                     <button
                       type="button"

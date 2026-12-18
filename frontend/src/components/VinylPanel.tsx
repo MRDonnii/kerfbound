@@ -94,6 +94,9 @@ export const VinylPanel: React.FC<Props> = ({
   onOpenHelp,
 }) => {
   const [subTab, setSubTab] = useState<'cut' | 'parked'>('cut');
+  const [bladeMeters, setBladeMeters] = useState<number>(() => {
+    try { return Number(localStorage.getItem('kerfbound.vinylMeters')) || 0; } catch { return 0; }
+  });
 
   const activeShapes = shapes.filter((s) => !s.hidden && s.kind !== 'image');
   const b = getSelectionBounds(activeShapes);
@@ -289,6 +292,20 @@ export const VinylPanel: React.FC<Props> = ({
                 ))}
               </select>
             </label>
+            <div className="row-between" style={{ fontSize: 10.5, color: 'var(--text-muted)', paddingTop: 2 }}>
+              <span>Knivslitage: <strong style={{ fontFamily: 'var(--font-mono)' }}>{bladeMeters.toFixed(1)} m</strong> / 500 m</span>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                style={{ fontSize: 10, padding: '2px 6px' }}
+                onClick={() => {
+                  setBladeMeters(0);
+                  try { localStorage.setItem('kerfbound.vinylMeters', '0'); } catch { /* ignore */ }
+                }}
+              >
+                Ny kniv (nulstil)
+              </button>
+            </div>
             <div className="row">
               <button
                 className="btn"

@@ -18,6 +18,8 @@ import {
   ShieldCheck,
   Smartphone,
   Sparkles,
+  Sun,
+  Moon,
   Upload,
 } from 'lucide-react';
 import { LaserView, MachineMode, MachineProfile, NetworkInfo, SystemStatus } from '../types';
@@ -53,6 +55,8 @@ interface Props {
   onOpenRemote: () => void;
   onOpenShortcuts: () => void;
   onOpenHelp: (topicId?: string) => void;
+  theme: 'dark' | 'light';
+  onToggleTheme: () => void;
   version: string;
 }
 
@@ -87,6 +91,8 @@ export const TopBar: React.FC<Props> = ({
   onOpenRemote,
   onOpenShortcuts,
   onOpenHelp,
+  theme,
+  onToggleTheme,
   version,
 }) => {
   const projectInputRef = useRef<HTMLInputElement>(null);
@@ -299,6 +305,13 @@ export const TopBar: React.FC<Props> = ({
           <Smartphone size={15} />
         </button>
 
+        <button
+          className="btn btn-icon btn-ghost"
+          onClick={onToggleTheme}
+          title={theme === 'dark' ? 'Skift til lyst høj-kontrast værkstedstema' : 'Skift til mørkt tema'}
+        >
+          {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+        </button>
         <button
           className="btn btn-icon btn-ghost"
           onClick={onOpenSettings}

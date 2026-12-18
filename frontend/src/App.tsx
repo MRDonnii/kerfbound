@@ -77,6 +77,7 @@ import { AiPanel } from './components/AiPanel';
 import { CommandPalette, CommandItem } from './components/CommandPalette';
 import { PreflightModal } from './components/PreflightModal';
 import { ProjectsModal } from './components/ProjectsModal';
+import { StatusBar } from './components/StatusBar';
 import { HelpModal } from './components/HelpModal';
 import { SettingsModal } from './components/SettingsModal';
 import { CanvasContextMenu, ContextMenuState } from './components/CanvasContextMenu';
@@ -181,6 +182,9 @@ export const App: React.FC = () => {
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [preflightOpen, setPreflightOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try { return localStorage.getItem('kerfbound.theme') === 'light' ? 'light' : 'dark'; } catch { return 'dark'; }
+  });
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [remoteMode, setRemoteMode] = useState<boolean>(() => window.innerWidth < 820);
   const [generatorsOpen, setGeneratorsOpen] = useState(false);
@@ -1124,6 +1128,12 @@ export const App: React.FC = () => {
           status: 'queued',
         })
         .catch(() => {});
+      try {
+        const b = getSelectionBounds(shapes.filter((s) => !s.hidden && s.kind !== 'image'));
+        const addM = b ? Math.max(0.05, ((b.height * vinylConfig.copies) / Math.max(1, vinylConfig.columns)) / 1000) : 0.1;
+        const prevM = Number(localStorage.getItem('kerfbound.vinylMeters')) || 0;
+        localStorage.setItem('kerfbound.vinylMeters', String(prevM + addM));
+      } catch { /* ignore */ }
       notify('Lagt i Megacut skærekø!');
     });
 
@@ -1245,6 +1255,7 @@ export const App: React.FC = () => {
     <div
       className="studio-root"
       data-mode={mode}
+      data-theme={theme}
       onDragOver={(e) => {
         e.preventDefault();
         if (!draggingFile) setDraggingFile(true);
@@ -1301,6 +1312,12 @@ export const App: React.FC = () => {
         onOpenRemote={() => setRemoteMode(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onOpenHelp={openHelp}
+        theme={theme}
+        onToggleTheme={() => {
+          const next = theme === 'dark' ? 'light' : 'dark';
+          setTheme(next);
+          try { localStorage.setItem('kerfbound.theme', next); } catch { /* ignore */ }
+        }}
         version={version}
       />
 
@@ -1691,6 +1708,9 @@ export const App: React.FC = () => {
                       setSelectedIds([s.id]);
                       notify(`Indsatte AI-tekst: "${txt}"`);
                     }}
+                    onInsertSvg={(svgText, label) => {
+                      handleImportSvg(new File([svgText], label, { type: 'image/svg+xml' }));
+                    }}
                     onOpenAiSettings={() => setSettingsOpen(true)}
                   />
                 )}
@@ -1739,6 +1759,9 @@ export const App: React.FC = () => {
                       commitShapes([...shapes, s]);
                       setSelectedIds([s.id]);
                       notify(`Indsatte AI-tekst: "${txt}"`);
+                    }}
+                    onInsertSvg={(svgText, label) => {
+                      handleImportSvg(new File([svgText], label, { type: 'image/svg+xml' }));
                     }}
                     onOpenAiSettings={() => setSettingsOpen(true)}
                   />
@@ -1858,6 +1881,33 @@ export const App: React.FC = () => {
           )}
         </aside>
       </div>
+
+      <StatusBar
+        mode={mode}
+        activeMachine={machines.find((m) => m.id === activeMachineId)}
+        shapes={shapes}
+        selectedIds={selectedIds}
+        laser={laser}
+        vinyl={vinylStatus}
+        onPauseLaser={() => {
+          api.realtimeLaser('pause').then((res) => { setLaser(res); notify('Pause (Feed Hold) sendt til laser'); }).catch((e: Error) => notify(e.message));
+        }}
+        onResumeLaser={() => {
+          api.realtimeLaser('resume').then((res) => { setLaser(res); notify('Fortsætter laserjob'); }).catch((e: Error) => notify(e.message));
+        }}
+        onEmergencyStop={() => {
+          if (mode === 'laser') {
+            api.realtimeLaser('reset').then((res) => { setLaser(res); notify('Nødstop (Soft Reset) sendt til laser!'); }).catch((e: Error) => notify(e.message));
+          } else {
+            const active = vinylStatus?.jobs?.find((j) => j.stage === 'running' || j.stage === 'starting' || j.stage === 'cutting');
+            if (active) {
+              api.stopVinylJob(active.id).then(() => { refreshHardware(); notify('Stoppede vinylopgave!'); }).catch((e: Error) => notify(e.message));
+            } else {
+              notify('Ingen aktiv vinylopgave kører lige nu.');
+            }
+          }
+        }}
+      />
 
       {previewOpen && (
         <PreviewModal

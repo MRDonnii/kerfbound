@@ -53,6 +53,19 @@ html, body, #root {
   --accent-soft: var(--accent-vinyl-soft);
 }
 
+.studio-root[data-theme='light'] {
+  --bg-root: #eef2f6;
+  --bg-panel: #f8fafc;
+  --bg-elevated: #ffffff;
+  --bg-hover: #e2e8f0;
+  --bg-input: #ffffff;
+  --border: #cbd5e1;
+  --border-strong: #94a3b8;
+  --text: #0f172a;
+  --text-muted: #475569;
+  --text-dim: #64748b;
+}
+
 /* Top bar */
 .topbar {
   flex: 0 0 46px;
