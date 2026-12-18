@@ -43,6 +43,10 @@ interface Props {
   onTraceImage: (img: ImageShape) => void;
   onToggleImageInvert: (img: ImageShape) => void;
   onDuplicate: () => void;
+  onDuplicateMirror?: () => void;
+  onAddHangingHole?: () => void;
+  onAddCutBox?: () => void;
+  onRemoveDuplicates?: () => void;
   onMirror: (axis: 'h' | 'v') => void;
   onRotate90: () => void;
   onCenterOnBed: () => void;
@@ -73,6 +77,10 @@ export const CanvasContextMenu: React.FC<Props> = ({
   onTraceImage,
   onToggleImageInvert,
   onDuplicate,
+  onDuplicateMirror,
+  onAddHangingHole,
+  onAddCutBox,
+  onRemoveDuplicates,
   onMirror,
   onRotate90,
   onCenterOnBed,
@@ -211,6 +219,30 @@ export const CanvasContextMenu: React.FC<Props> = ({
             <button className="ctx-item" onClick={() => run(onMaskImage)}>
               <span className="row"><Sparkles size={13} color="var(--accent)" /> Klip billede efter form (Image Mask)</span>
             </button>
+          )}
+          {selectedShapes.length >= 1 && (
+            <>
+              {onAddCutBox && (
+                <button className="ctx-item" onClick={() => run(onAddCutBox)}>
+                  <span className="row"><Square size={13} /> Skæreboks omkring (+5 mm)</span>
+                </button>
+              )}
+              {onAddHangingHole && (
+                <button className="ctx-item" onClick={() => run(onAddHangingHole)}>
+                  <span className="row"><Circle size={13} /> Tilføj ophængningshul (Ø4 mm)</span>
+                </button>
+              )}
+              {onDuplicateMirror && (
+                <button className="ctx-item" onClick={() => run(onDuplicateMirror)}>
+                  <span className="row"><FlipHorizontal2 size={13} /> Duplikér &amp; spejl makker</span>
+                </button>
+              )}
+              {onRemoveDuplicates && (
+                <button className="ctx-item" onClick={() => run(onRemoveDuplicates)}>
+                  <span className="row"><Sparkles size={13} /> Fjern duplikat-linjer (DXF/SVG)</span>
+                </button>
+              )}
+            </>
           )}
           {selectedShapes.length >= 2 && (
             <>

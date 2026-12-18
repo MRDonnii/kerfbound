@@ -2171,6 +2171,24 @@ export const App: React.FC = () => {
           items={[
             { id: 'proj-pi', group: 'Projekt', label: 'Åbn / Gem i Pi-bibliotek', hint: 'Synk PC/iPad', run: () => setProjectsOpen(true) },
             { id: 'open-preflight', group: 'Tjek', label: 'Kør Pre-flight kvalitetstjek', run: () => setPreflightOpen(true) },
+            { id: 'dxf-dedup', group: 'DXF/SVG', label: 'Fjern duplikat-linjer / dobbelt-objekter', run: () => {
+              const seen = new Set<string>();
+              const kept: CadShape[] = [];
+              for (const s of shapes) {
+                const b = getSelectionBounds([s]);
+                const key = `${s.kind}:${s.layerId}:${b ? `${b.minX.toFixed(1)},${b.minY.toFixed(1)},${b.width.toFixed(1)},${b.height.toFixed(1)}` : ''}:${s.kind === 'text' ? s.text : ''}:${s.kind === 'path' ? s.points.length : ''}`;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                kept.push(s);
+              }
+              const removed = shapes.length - kept.length;
+              if (removed > 0) {
+                commitShapes(kept);
+                notify(`Fjernede ${removed} duplikat-linje(r)/objekt(er)!`);
+              } else {
+                notify('Ingen duplikat-linjer fundet — filen er ren.');
+              }
+            }},
             { id: 'proj-new', group: 'Projekt', label: 'Nyt projekt / Skabeloner', run: () => setTemplatesOpen(true) },
             { id: 'proj-save', group: 'Projekt', label: 'Download .kerfbound fil', run: handleSaveProject },
             { id: 'open-gen', group: 'Værktøj', label: 'Åbn Generatorer (Box, Test, QR, Stregkode...)', run: () => setGeneratorsOpen(true) },
@@ -2238,6 +2256,73 @@ export const App: React.FC = () => {
             )
           }
           onDuplicate={handleDuplicate}
+          onDuplicateMirror={() => {
+            const b = getSelectionBounds(selectedShapes);
+            if (!b) return;
+            const copies = selectedShapes.map((s) => {
+              const moved = moveShape({ ...s, id: uid(), groupId: undefined }, b.width + 6, 0);
+              return mirrorShape(moved, 'h', { x: b.minX + b.width + 6 + b.width / 2, y: b.minY + b.height / 2 });
+            });
+            commitShapes([...shapes, ...copies]);
+            setSelectedIds(copies.map((c) => c.id));
+            notify('Oprettede spejlvendt makker ved siden af');
+          }}
+          onAddHangingHole={() => {
+            const b = getSelectionBounds(selectedShapes);
+            if (!b) return;
+            const hole: CadShape = {
+              id: uid(),
+              kind: 'ellipse',
+              name: 'Ophængningshul Ø4',
+              layerId: activeLayerId,
+              cx: b.minX + b.width / 2,
+              cy: b.minY + 5,
+              rx: 2,
+              ry: 2,
+              rotation: 0,
+            };
+            commitShapes([...shapes, hole]);
+            setSelectedIds([hole.id]);
+            notify('Tilføjede centreret Ø4 mm ophængningshul i toppen');
+          }}
+          onAddCutBox={() => {
+            const b = getSelectionBounds(selectedShapes);
+            if (!b) return;
+            const pad = 5;
+            const box: CadShape = {
+              id: uid(),
+              kind: 'rect',
+              name: 'Skæreboks (+5 mm)',
+              layerId: mode === 'laser' ? 0 : activeLayerId,
+              x: b.minX - pad,
+              y: b.minY - pad,
+              width: b.width + pad * 2,
+              height: b.height + pad * 2,
+              cornerRadius: 4,
+              rotation: 0,
+            };
+            commitShapes([...shapes, box]);
+            setSelectedIds([box.id]);
+            notify('Tilføjede afrundet skæreboks (+5 mm margen)');
+          }}
+          onRemoveDuplicates={() => {
+            const seen = new Set<string>();
+            const kept: CadShape[] = [];
+            for (const s of shapes) {
+              const b = getSelectionBounds([s]);
+              const key = `${s.kind}:${s.layerId}:${b ? `${b.minX.toFixed(1)},${b.minY.toFixed(1)},${b.width.toFixed(1)},${b.height.toFixed(1)}` : ''}:${s.kind === 'text' ? s.text : ''}:${s.kind === 'path' ? s.points.length : ''}`;
+              if (seen.has(key)) continue;
+              seen.add(key);
+              kept.push(s);
+            }
+            const removed = shapes.length - kept.length;
+            if (removed > 0) {
+              commitShapes(kept);
+              notify(`Fjernede ${removed} duplikat-linje(r)/objekt(er)!`);
+            } else {
+              notify('Ingen duplikat-linjer fundet — filen er ren.');
+            }
+          }}
           onMirror={handleMirror}
           onRotate90={() =>
             commitShapes(
