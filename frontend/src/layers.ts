@@ -62,6 +62,55 @@ export function createDefaultLayers(): Record<number, LayerConfig> {
       tabSize: 1.0,
     };
   }
+  // LightBurn T1 / T2 Tool Layers (never output to laser)
+  layers[30] = {
+    id: 30,
+    code: 'T1',
+    name: 'Hjælpelag T1 (ingen output)',
+    color: '#fb923c',
+    isTool: true,
+    order: 98,
+    mode: 'line',
+    speed: 1000,
+    power: 0,
+    minPower: 0,
+    passes: 1,
+    zStep: 0,
+    lineInterval: 0.15,
+    fillAngle: 0,
+    overscan: 0,
+    kerf: 0,
+    airAssist: false,
+    output: false,
+    show: true,
+    tabsEnabled: false,
+    tabSpacing: 40,
+    tabSize: 1.0,
+  };
+  layers[31] = {
+    id: 31,
+    code: 'T2',
+    name: 'Hjælpelag T2 (ingen output)',
+    color: '#38bdf8',
+    isTool: true,
+    order: 99,
+    mode: 'line',
+    speed: 1000,
+    power: 0,
+    minPower: 0,
+    passes: 1,
+    zStep: 0,
+    lineInterval: 0.15,
+    fillAngle: 0,
+    overscan: 0,
+    kerf: 0,
+    airAssist: false,
+    output: false,
+    show: true,
+    tabsEnabled: false,
+    tabSpacing: 40,
+    tabSize: 1.0,
+  };
   return layers;
 }
 

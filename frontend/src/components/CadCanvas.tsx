@@ -40,6 +40,7 @@ interface Props {
   onCommitShapes: (next: CadShape[]) => void;
   onPreviewShapes: (next: CadShape[]) => void;
   onFinishTool: () => void;
+  onMoveLaserTo: (mm: Point) => void;
   onContextMenu: (screenX: number, screenY: number, mm: Point) => void;
 }
 
@@ -64,6 +65,7 @@ export const CadCanvas: React.FC<Props> = ({
   onCommitShapes,
   onPreviewShapes,
   onFinishTool,
+  onMoveLaserTo,
   onContextMenu,
 }) => {
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -244,6 +246,11 @@ export const CadCanvas: React.FC<Props> = ({
     }
 
     if (e.button !== 0) return;
+
+    if (activeTool === 'move-laser' && mode === 'laser') {
+      onMoveLaserTo(rawMm);
+      return;
+    }
 
     if (activeTool === 'measure') {
       dragRef.current = { kind: 'measure', startScreen: { x: sx, y: sy }, startMm: rawMm, currMm: rawMm };
@@ -642,13 +649,13 @@ export const CadCanvas: React.FC<Props> = ({
           });
           if (poly.closed) ctx.closePath();
 
-          if (mode === 'laser' && layer?.mode === 'fill' && poly.closed) {
+          if (mode === 'laser' && layer?.mode === 'fill' && !layer?.isTool && poly.closed) {
             ctx.fillStyle = color + '33';
             ctx.fill();
           }
           ctx.strokeStyle = color;
           ctx.lineWidth = isSelected ? 2 : 1.3;
-          if (isDraft) ctx.setLineDash([4, 4]);
+          if (isDraft || (mode === 'laser' && layer?.isTool)) ctx.setLineDash([6, 4]);
           ctx.stroke();
           ctx.setLineDash([]);
         }

@@ -105,11 +105,17 @@ export const api = {
       body: JSON.stringify(materials),
     }),
 
-  // Vinyl
-  importDesign: (svg: string, name: string) =>
-    apiJson<Record<string, unknown>>('/api/design', {
+  // Fonts & TrueType vector text + Vinyl Design
+  getFonts: () => apiJson<{ families: string[] }>('/api/fonts'),
+  textToPaths: (text: string, family: string, bold = false, italic = false) =>
+    apiJson<{ paths: [number, number][][]; width: number; height: number }>('/api/design', {
       method: 'POST',
-      body: JSON.stringify({ kind: 'svg', name, content: svg }),
+      body: JSON.stringify({ format: 'text', text, family, bold, italic }),
+    }),
+  importDesign: (svg: string) =>
+    apiJson<{ paths: [number, number][][]; width: number; height: number }>('/api/design', {
+      method: 'POST',
+      body: JSON.stringify({ format: 'svg', source: svg }),
     }),
   addVinylJob: (payload: Record<string, unknown>) =>
     apiJson<Record<string, unknown>>('/api/jobs', {

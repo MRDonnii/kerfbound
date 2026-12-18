@@ -25,6 +25,7 @@ import {
 } from './geometry';
 import { loadImageAsync } from './imaging';
 import { parseDxfToShapes } from './dxf';
+import { BooleanOp, performBoolean } from './boolean';
 import {
   CadShape,
   CameraCalibration,
@@ -37,7 +38,9 @@ import {
   MaterialPreset,
   NetworkInfo,
   ParkedVinylJob,
+  PathShape,
   SystemStatus,
+  TextShape,
   ToolId,
   ToolsStatus,
   VinylConfig,
@@ -134,6 +137,7 @@ export const App: React.FC = () => {
   const [vinylConfig, setVinylConfig] = useState<VinylConfig>(DEFAULT_VINYL_CONFIG);
   const [laserOptions, setLaserOptions] = useState<LaserJobOptions>(DEFAULT_LASER_OPTIONS);
   const [materials, setMaterials] = useState<MaterialPreset[]>(DEFAULT_MATERIALS);
+  const [fontFamilies, setFontFamilies] = useState<string[]>([]);
 
   // Live hardware states
   const [laser, setLaser] = useState<LaserView | null>(null);
@@ -242,6 +246,9 @@ export const App: React.FC = () => {
   useEffect(() => {
     api.getVersion().then((v) => setVersion(v.version)).catch(() => {});
     api.getNetwork().then(setNetwork).catch(() => {});
+    api.getFonts().then((f) => {
+      if (Array.isArray(f?.families)) setFontFamilies(f.families);
+    }).catch(() => {});
     api.getVinylArchive().then((jobs) => {
       if (Array.isArray(jobs)) setParkedVinylJobs(jobs);
     }).catch(() => {});
@@ -317,6 +324,7 @@ export const App: React.FC = () => {
         l: 'line',
         t: 'text',
         m: 'measure',
+        g: 'move-laser',
       };
       const tool = keyMap[e.key.toLowerCase()];
       if (tool) setActiveTool(tool);
@@ -498,14 +506,59 @@ export const App: React.FC = () => {
     notify(`Oprettede ${created.length} offset-kontur(er) (${dist} mm)`);
   };
 
-  const handleWeld = () => {
+  const handleBoolean = (op: BooleanOp) => {
     if (selectedShapes.length < 2) return;
-    const welded = createWeldShape(selectedShapes, activeLayerId);
-    if (!welded) return;
-    commitShapes([...shapes.filter((s) => !selectedIds.includes(s.id)), welded]);
-    setSelectedIds([welded.id]);
-    notify('Svejste valgte former til én kontur');
+    const res = performBoolean(selectedShapes, op, activeLayerId);
+    if (res.length === 0) {
+      notify('Ingen resulterende kontur (tjek at formerne overlapper).');
+      return;
+    }
+    commitShapes([...shapes.filter((s) => !selectedIds.includes(s.id)), ...res]);
+    setSelectedIds(res.map((r) => r.id));
+    notify(`Boolean ${op} oprettede ${res.length} kontur(er)`);
   };
+
+  const handleWeld = () => handleBoolean('union');
+
+  const handleVectorizeText = async (txt: TextShape) => {
+    try {
+      const family = fontFamilies.includes(txt.fontFamily)
+        ? txt.fontFamily
+        : fontFamilies[0] || txt.fontFamily;
+      const res = await api.textToPaths(txt.text, family, false, false);
+      if (!res.paths || res.paths.length === 0) {
+        notify('Kunne ikke vektorisere teksten.');
+        return;
+      }
+      const scale = txt.fontSize / Math.max(1, res.height);
+      const gid = uid();
+      const paths: PathShape[] = res.paths
+        .filter((pts) => pts.length >= 2)
+        .map((pts, idx) => ({
+          id: uid(),
+          name: `${txt.text} #${idx + 1}`,
+          kind: 'path',
+          layerId: txt.layerId,
+          groupId: gid,
+          rotation: txt.rotation,
+          points: pts.map(([x, y]) => ({ x: txt.x + x * scale, y: txt.y + y * scale })),
+          closed: true,
+        }));
+      commitShapes([...shapes.filter((s) => s.id !== txt.id), ...paths]);
+      setSelectedIds(paths.map((p) => p.id));
+      notify(`Konverterede "${txt.text}" til ${paths.length} ægte TrueType vektor-stier!`);
+    } catch (err) {
+      notify(`Vektor-tekst fejlede: ${(err as Error).message}`);
+    }
+  };
+
+  const handleMoveLaserTo = (mm: { x: number; y: number }) =>
+    withBusy(async () => {
+      const mx = Math.max(0, Math.min(laserOptions.bedWidth, mm.x));
+      const my = Math.max(0, Math.min(laserOptions.bedHeight, laserOptions.bedHeight - mm.y));
+      await api.consoleLaser(`G90\nG0 X${mx.toFixed(2)} Y${my.toFixed(2)}`);
+      notify(`Kørte laserhoved til X:${mx.toFixed(1)} Y:${my.toFixed(1)} mm`);
+    });
 
   const handleGroup = () => {
     if (selectedIds.length < 2) return;
@@ -726,9 +779,13 @@ export const App: React.FC = () => {
   };
 
   // G-code generation & laser actions
+  const gcodeShapes = useMemo(
+    () => (laserOptions.cutSelectedOnly && selectedShapes.length > 0 ? selectedShapes : shapes),
+    [laserOptions.cutSelectedOnly, selectedShapes, shapes]
+  );
   const gcodeResult = useMemo(
-    () => generateLaserGcode(shapes, layers, laserOptions),
-    [shapes, layers, laserOptions]
+    () => generateLaserGcode(gcodeShapes, layers, laserOptions),
+    [gcodeShapes, layers, laserOptions]
   );
 
   const handleExportGcode = () => {
@@ -783,7 +840,7 @@ export const App: React.FC = () => {
         Boolean(vinylConfig.weedingLines),
         Boolean(vinylConfig.weedingVertical)
       );
-      const design = await api.importDesign(svg, projectName);
+      const design = await api.importDesign(svg);
       await api.addVinylJob({
         name: projectName,
         design,
@@ -807,7 +864,7 @@ export const App: React.FC = () => {
   const handleVinylTestCut = () =>
     withBusy(async () => {
       const svg = generateTestCutSvg();
-      const design = await api.importDesign(svg, 'Test Cut 15x15mm');
+      const design = await api.importDesign(svg);
       await api.addVinylJob({
         name: 'Test Cut (15×15 mm)',
         design,
@@ -906,7 +963,7 @@ export const App: React.FC = () => {
       />
 
       <div className="studio-body">
-        <ToolRail activeTool={activeTool} onSelectTool={setActiveTool} />
+        <ToolRail mode={mode} activeTool={activeTool} onSelectTool={setActiveTool} />
 
         <div className="canvas-column">
           <CadCanvas
@@ -931,6 +988,7 @@ export const App: React.FC = () => {
             onCommitShapes={commitShapes}
             onPreviewShapes={setShapes}
             onFinishTool={() => setActiveTool('select')}
+            onMoveLaserTo={handleMoveLaserTo}
             onContextMenu={(screenX, screenY, mm) => setContextMenu({ screenX, screenY, mm })}
           />
 
@@ -989,6 +1047,7 @@ export const App: React.FC = () => {
                 {selectedShapes.length === 1 && (
                   <ShapePropertiesCard
                     shape={selectedShapes[0]}
+                    fontFamilies={fontFamilies}
                     onUpdate={(patch) =>
                       commitShapes(
                         shapes.map((s) =>
@@ -996,6 +1055,7 @@ export const App: React.FC = () => {
                         )
                       )
                     }
+                    onVectorizeText={handleVectorizeText}
                     onOpenTrace={(img) => setTraceTarget(img)}
                     onOpenHelp={openHelp}
                   />
@@ -1139,6 +1199,7 @@ export const App: React.FC = () => {
                 {selectedShapes.length === 1 && (
                   <ShapePropertiesCard
                     shape={selectedShapes[0]}
+                    fontFamilies={fontFamilies}
                     onUpdate={(patch) =>
                       commitShapes(
                         shapes.map((s) =>
@@ -1146,6 +1207,7 @@ export const App: React.FC = () => {
                         )
                       )
                     }
+                    onVectorizeText={handleVectorizeText}
                     onOpenTrace={(img) => setTraceTarget(img)}
                     onOpenHelp={openHelp}
                   />
@@ -1318,7 +1380,8 @@ export const App: React.FC = () => {
           }}
           onGroup={handleGroup}
           onUngroup={handleUngroup}
-          onWeld={handleWeld}
+          onBoolean={handleBoolean}
+          onVectorizeText={handleVectorizeText}
           onAssignLayer={handleSelectLayerPalette}
           onDelete={() => {
             commitShapes(shapes.filter((s) => !selectedIds.includes(s.id)));

@@ -1,16 +1,25 @@
 import React from 'react';
 import { Image as ImageIcon, Sliders, Spline } from 'lucide-react';
-import { CadShape, DitherMode, ImageShape } from '../types';
+import { CadShape, DitherMode, ImageShape, TextShape } from '../types';
 import { InfoButton } from './HelpModal';
 
 interface Props {
   shape: CadShape;
+  fontFamilies: string[];
   onUpdate: (patch: Partial<CadShape>) => void;
+  onVectorizeText: (txt: TextShape) => void;
   onOpenTrace: (img: ImageShape) => void;
   onOpenHelp: (topicId: string) => void;
 }
 
-export const ShapePropertiesCard: React.FC<Props> = ({ shape, onUpdate, onOpenTrace, onOpenHelp }) => {
+export const ShapePropertiesCard: React.FC<Props> = ({
+  shape,
+  fontFamilies,
+  onUpdate,
+  onVectorizeText,
+  onOpenTrace,
+  onOpenHelp,
+}) => {
   if (shape.kind === 'rect') {
     return (
       <div className="card">
@@ -103,7 +112,7 @@ export const ShapePropertiesCard: React.FC<Props> = ({ shape, onUpdate, onOpenTr
             />
           </div>
           <div className="field">
-            <label>Skrifttype</label>
+            <label>Skrifttype (TrueType)</label>
             <select
               value={shape.fontFamily}
               onChange={(e) => onUpdate({ fontFamily: e.target.value } as Partial<CadShape>)}
@@ -111,9 +120,17 @@ export const ShapePropertiesCard: React.FC<Props> = ({ shape, onUpdate, onOpenTr
               <option value="sans-serif">Sans-Serif</option>
               <option value="serif">Serif</option>
               <option value="monospace">Monospace</option>
+              {fontFamilies.map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
             </select>
           </div>
         </div>
+        <button className="btn btn-primary" onClick={() => onVectorizeText(shape)}>
+          <Spline size={13} /> Konvertér til ægte vektor-bogstaver (.ttf)
+        </button>
       </div>
     );
   }

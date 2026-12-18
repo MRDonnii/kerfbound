@@ -106,6 +106,15 @@ export const LaserControlPanel: React.FC<Props> = ({
           </button>
         </div>
 
+        <label className="row" style={{ cursor: 'pointer', fontSize: 12, paddingTop: 2 }}>
+          <input
+            type="checkbox"
+            checked={Boolean(options.cutSelectedOnly)}
+            onChange={(e) => onUpdateOptions({ cutSelectedOnly: e.target.checked })}
+          />
+          Kør kun valgte objekter (Cut Selected Graphics)
+        </label>
+
         <div className="row-between" style={{ marginTop: 4 }}>
           <div className="field" style={{ flex: 1 }}>
             <label>Start From (LightBurn)</label>

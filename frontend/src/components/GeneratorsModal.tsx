@@ -5,6 +5,7 @@ import {
   MaterialTestParams,
   createQuickShape,
   generateBarcode,
+  generateCircularArray,
   generateCurvedText,
   generateFingerBox,
   generateGridArray,
@@ -69,6 +70,7 @@ export const GeneratorsModal: React.FC<Props> = ({
   });
 
   const [arr, setArr] = useState({ rows: 3, cols: 4, gapX: 5, gapY: 5 });
+  const [circ, setCirc] = useState({ count: 8, radius: 50, rotate: true });
   const [curved, setCurved] = useState({ text: 'KERFBOUND STUDIO', radius: 55, fontSize: 12, spread: 140 });
   const [barcode, setBarcode] = useState({ text: 'KERF-2026', height: 22, narrow: 0.6 });
 
@@ -265,6 +267,37 @@ export const GeneratorsModal: React.FC<Props> = ({
                 >
                   <Grid3X3 size={14} /> Opret gitter-kopier
                 </button>
+              </div>
+
+              <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, marginTop: 6 }}>
+                <strong style={{ fontSize: 12 }}>Cirkulært Array (kopiér rundt i en cirkel)</strong>
+                <div className="form-grid" style={{ marginTop: 6 }}>
+                  <div className="field">
+                    <label>Antal kopier</label>
+                    <input type="number" min={2} max={60} value={circ.count} onChange={(e) => setCirc({ ...circ, count: Math.max(2, Number(e.target.value) || 6) })} />
+                  </div>
+                  <div className="field">
+                    <label>Radius (mm)</label>
+                    <input type="number" min={5} max={300} value={circ.radius} onChange={(e) => setCirc({ ...circ, radius: Math.max(5, Number(e.target.value) || 40) })} />
+                  </div>
+                </div>
+                <div className="row-between" style={{ marginTop: 6 }}>
+                  <label className="row" style={{ cursor: 'pointer', fontSize: 12 }}>
+                    <input type="checkbox" checked={circ.rotate} onChange={(e) => setCirc({ ...circ, rotate: e.target.checked })} />
+                    Rotér objekter med cirklen
+                  </label>
+                  <button
+                    className="btn btn-primary"
+                    disabled={selectedShapes.length === 0}
+                    onClick={() => {
+                      const created = generateCircularArray(selectedShapes, circ.count, circ.radius, circ.rotate);
+                      onAddShapes(created, `Cirkulært array (${circ.count} stk)`);
+                      onClose();
+                    }}
+                  >
+                    Opret cirkel-array
+                  </button>
+                </div>
               </div>
             </>
           )}

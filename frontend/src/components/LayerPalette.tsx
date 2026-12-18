@@ -26,11 +26,19 @@ export const LayerPalette: React.FC<Props> = ({
             key={layer.id}
             type="button"
             className={`swatch-btn ${isActive ? 'active' : ''}`}
-            style={{ backgroundColor: layer.color }}
+            style={{
+              backgroundColor: layer.color,
+              borderStyle: layer.isTool ? 'dashed' : 'solid',
+              marginLeft: layer.id === 30 ? 8 : 0,
+            }}
             onClick={() => onSelectLayer(layer.id)}
-            title={`${layer.code} · ${layer.name} (${layer.mode}, ${layer.speed} mm/min, ${layer.power}%)`}
+            title={
+              layer.isTool
+                ? `${layer.code} · ${layer.name} (skæres aldrig)`
+                : `${layer.code} · ${layer.name} (${layer.mode}, ${layer.speed} mm/min, ${layer.power}%)`
+            }
           >
-            {String(layer.id).padStart(2, '0')}
+            {layer.isTool ? layer.code : String(layer.id).padStart(2, '0')}
             {isUsed && <span className="swatch-used" />}
           </button>
         );

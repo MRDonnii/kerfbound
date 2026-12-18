@@ -8,7 +8,8 @@ export type ToolId =
   | 'polygon'
   | 'line'
   | 'text'
-  | 'measure';
+  | 'measure'
+  | 'move-laser';
 
 export type LayerMode = 'line' | 'fill' | 'offset-fill' | 'image';
 
@@ -152,9 +153,10 @@ export interface SubLayerOp {
 
 export interface LayerConfig {
   id: number;
-  code: string; // C00..C29
+  code: string; // C00..C29, T1, T2
   name: string;
   color: string;
+  isTool?: boolean;
   order?: number;
   mode: LayerMode;
   speed: number; // mm/min
@@ -211,6 +213,7 @@ export interface LaserJobOptions {
   maxS: number;
   useM4: boolean;
   returnToOrigin: boolean;
+  cutSelectedOnly?: boolean;
 }
 
 export interface MaterialPreset {

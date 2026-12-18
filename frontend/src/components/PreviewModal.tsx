@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, Play, X } from 'lucide-react';
+import { Download, Pause, Play, RotateCcw, X } from 'lucide-react';
 import { GcodeResult } from '../geometry';
 
 interface Props {
@@ -22,6 +22,22 @@ export const PreviewModal: React.FC<Props> = ({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [showTravel, setShowTravel] = useState(true);
   const [step, setStep] = useState(result.segments.length);
+  const [playing, setPlaying] = useState(false);
+  const [playSpeed, setPlaySpeed] = useState(5);
+
+  useEffect(() => {
+    if (!playing) return;
+    const id = window.setInterval(() => {
+      setStep((cur) => {
+        if (cur >= result.segments.length) {
+          setPlaying(false);
+          return result.segments.length;
+        }
+        return Math.min(result.segments.length, cur + Math.max(1, Math.round(playSpeed * 3)));
+      });
+    }, 30);
+    return () => window.clearInterval(id);
+  }, [playing, playSpeed, result.segments.length]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -104,14 +120,54 @@ export const PreviewModal: React.FC<Props> = ({
             </label>
           </div>
 
-          <input
-            type="range"
-            min={0}
-            max={result.segments.length}
-            value={step}
-            onChange={(e) => setStep(Number(e.target.value))}
-            style={{ width: '100%' }}
-          />
+          <div className="row" style={{ gap: 8 }}>
+            <button
+              className="btn"
+              onClick={() => {
+                if (step >= result.segments.length) setStep(0);
+                setPlaying((p) => !p);
+              }}
+            >
+              {playing ? <Pause size={13} /> : <Play size={13} />} {playing ? 'Pause' : 'Afspil'}
+            </button>
+            <button
+              className="btn btn-icon"
+              onClick={() => {
+                setPlaying(false);
+                setStep(0);
+              }}
+              title="Start forfra"
+            >
+              <RotateCcw size={13} />
+            </button>
+            <select
+              value={playSpeed}
+              onChange={(e) => setPlaySpeed(Number(e.target.value))}
+              style={{
+                background: 'var(--bg-input)',
+                border: '1px solid var(--border)',
+                color: 'var(--text)',
+                borderRadius: 5,
+                padding: '4px 6px',
+                fontSize: 11,
+              }}
+            >
+              <option value={1}>1×</option>
+              <option value={5}>5×</option>
+              <option value={20}>20×</option>
+            </select>
+            <input
+              type="range"
+              min={0}
+              max={result.segments.length}
+              value={step}
+              onChange={(e) => {
+                setPlaying(false);
+                setStep(Number(e.target.value));
+              }}
+              style={{ flex: 1 }}
+            />
+          </div>
 
           <div className="row-between">
             <button className="btn" onClick={onDownload}>

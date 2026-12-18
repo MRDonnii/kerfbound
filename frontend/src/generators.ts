@@ -276,6 +276,33 @@ export function generateGridArray(
   return created;
 }
 
+// Circular Array (copies selected objects evenly around a circle)
+export function generateCircularArray(
+  selected: CadShape[],
+  count: number,
+  radiusMm: number,
+  rotateWithCircle: boolean
+): CadShape[] {
+  const b = getSelectionBounds(selected);
+  if (!b || count < 2) return [];
+  const cx = b.minX + b.width / 2;
+  const cy = b.minY + b.height / 2 + radiusMm;
+  const created: CadShape[] = [];
+  for (let i = 1; i < count; i++) {
+    const deg = (360 * i) / count;
+    const rad = ((deg - 90) * Math.PI) / 180;
+    const tx = cx + Math.cos(rad) * radiusMm;
+    const ty = cy + Math.sin(rad) * radiusMm;
+    const dx = tx - (b.minX + b.width / 2);
+    const dy = ty - (b.minY + b.height / 2);
+    for (const s of selected) {
+      const moved = moveShape({ ...s, id: uid() }, dx, dy);
+      created.push(rotateWithCircle ? { ...moved, rotation: (moved.rotation + deg) % 360 } : moved);
+    }
+  }
+  return created;
+}
+
 // Quick Shape Library
 export function createQuickShape(
   preset: 'star' | 'heart' | 'keychain' | 'shield' | 'arrow',

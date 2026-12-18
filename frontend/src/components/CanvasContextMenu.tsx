@@ -19,7 +19,8 @@ import {
   Type,
   Ungroup,
 } from 'lucide-react';
-import { CadShape, ImageShape, LayerConfig, MachineMode, Point } from '../types';
+import { CadShape, ImageShape, LayerConfig, MachineMode, Point, TextShape } from '../types';
+import { BooleanOp } from '../boolean';
 
 export interface ContextMenuState {
   screenX: number;
@@ -45,7 +46,8 @@ interface Props {
   onCenterOnBed: () => void;
   onGroup: () => void;
   onUngroup: () => void;
-  onWeld: () => void;
+  onBoolean: (op: BooleanOp) => void;
+  onVectorizeText: (txt: TextShape) => void;
   onAssignLayer: (layerId: number) => void;
   onDelete: () => void;
   onQuickAddAt: (kind: 'text' | 'rect' | 'ellipse', mm: Point) => void;
@@ -71,7 +73,8 @@ export const CanvasContextMenu: React.FC<Props> = ({
   onCenterOnBed,
   onGroup,
   onUngroup,
-  onWeld,
+  onBoolean,
+  onVectorizeText,
   onAssignLayer,
   onDelete,
   onQuickAddAt,
@@ -99,6 +102,10 @@ export const CanvasContextMenu: React.FC<Props> = ({
   const singleImg =
     selectedShapes.length === 1 && selectedShapes[0].kind === 'image'
       ? (selectedShapes[0] as ImageShape)
+      : null;
+  const singleText =
+    selectedShapes.length === 1 && selectedShapes[0].kind === 'text'
+      ? (selectedShapes[0] as TextShape)
       : null;
   const hasGroup = selectedShapes.some((s) => Boolean(s.groupId));
 
@@ -141,7 +148,12 @@ export const CanvasContextMenu: React.FC<Props> = ({
           <button className="ctx-item" onClick={() => run(onCustomOffset)}>
             <span className="row"><SquareDashed size={13} /> Brugerdefineret offset (mm)…</span>
           </button>
-          {!singleImg && (
+          {singleText && (
+            <button className="ctx-item" onClick={() => run(() => onVectorizeText(singleText))}>
+              <span className="row"><Type size={13} color="var(--accent)" /> Konvertér til vektor-bogstaver (.ttf)</span>
+            </button>
+          )}
+          {!singleImg && !singleText && (
             <button className="ctx-item" onClick={() => run(onConvertToPath)}>
               <span className="row"><Spline size={13} /> Konvertér til redigerbar sti</span>
             </button>
@@ -185,8 +197,14 @@ export const CanvasContextMenu: React.FC<Props> = ({
                 <span className="row"><Group size={13} /> Gruppér valgte</span>
                 <span className="ctx-shortcut">Ctrl+G</span>
               </button>
-              <button className="ctx-item" onClick={() => run(onWeld)}>
-                <span className="row"><Merge size={13} /> Svejs til én kontur</span>
+              <button className="ctx-item" onClick={() => run(() => onBoolean('union'))}>
+                <span className="row"><Merge size={13} /> Svejs sammen (Union)</span>
+              </button>
+              <button className="ctx-item" onClick={() => run(() => onBoolean('subtract'))}>
+                <span className="row"><Merge size={13} /> Klip ud (Subtract / Knockout)</span>
+              </button>
+              <button className="ctx-item" onClick={() => run(() => onBoolean('intersect'))}>
+                <span className="row"><Merge size={13} /> Fællesmængde (Intersect)</span>
               </button>
             </>
           )}
