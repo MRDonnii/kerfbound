@@ -19,10 +19,13 @@ import {
   Sparkles,
   Upload,
 } from 'lucide-react';
-import { LaserView, MachineMode, NetworkInfo, SystemStatus } from '../types';
+import { LaserView, MachineMode, MachineProfile, NetworkInfo, SystemStatus } from '../types';
 
 interface Props {
   mode: MachineMode;
+  machines: MachineProfile[];
+  activeMachineId: string;
+  onSelectMachine: (machine: MachineProfile) => void;
   onModeChange: (mode: MachineMode) => void;
   projectName: string;
   onNewProject: () => void;
@@ -52,6 +55,9 @@ interface Props {
 
 export const TopBar: React.FC<Props> = ({
   mode,
+  machines,
+  activeMachineId,
+  onSelectMachine,
   onModeChange,
   projectName,
   onNewProject,
@@ -98,7 +104,7 @@ export const TopBar: React.FC<Props> = ({
             onClick={() => onModeChange('laser')}
           >
             <Flame size={14} />
-            Laser · 810×460
+            Laser
           </button>
           <button
             type="button"
@@ -106,9 +112,34 @@ export const TopBar: React.FC<Props> = ({
             onClick={() => onModeChange('vinyl')}
           >
             <Scissors size={14} />
-            Vinyl · Megacut
+            Vinyl
           </button>
         </div>
+
+        <select
+          value={activeMachineId}
+          aria-label="Vælg aktiv maskinprofil"
+          title="Skift mellem dine gemte maskinprofiler"
+          onChange={(e) => {
+            const m = machines.find((x) => x.id === e.target.value);
+            if (m) onSelectMachine(m);
+          }}
+          style={{
+            background: 'var(--bg-input)',
+            border: '1px solid var(--border)',
+            color: 'var(--text)',
+            borderRadius: 6,
+            padding: '5px 8px',
+            fontSize: 12,
+            maxWidth: 195,
+          }}
+        >
+          {machines.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.kind === 'laser' ? '⚡ ' : '✂ '}{m.name}
+            </option>
+          ))}
+        </select>
 
         <div className="tb-sep" />
 

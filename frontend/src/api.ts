@@ -1,4 +1,4 @@
-import { JobHistoryEntry, LaserView, MaterialPreset, NetworkInfo, NotifyConfig, ParkedVinylJob, SystemStatus, ToolsStatus } from './types';
+import { JobHistoryEntry, LaserView, MachineProfile, MaterialPreset, NetworkInfo, NotifyConfig, ParkedVinylJob, SystemStatus, ToolsStatus } from './types';
 
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -104,6 +104,14 @@ export const api = {
     apiJson<void>('/api/materials', {
       method: 'POST',
       body: JSON.stringify(materials),
+    }),
+
+  // Machine profiles (multi-machine library)
+  getMachines: () => apiJson<MachineProfile[]>('/api/machines'),
+  saveMachines: (machines: MachineProfile[]) =>
+    apiJson<void>('/api/machines', {
+      method: 'POST',
+      body: JSON.stringify(machines),
     }),
 
   // Fonts & TrueType vector text + Vinyl Design

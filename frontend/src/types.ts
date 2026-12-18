@@ -1,5 +1,18 @@
 export type MachineMode = 'laser' | 'vinyl';
 
+export interface MachineProfile {
+  id: string;
+  name: string;
+  kind: MachineMode;
+  widthMm: number;
+  heightMm: number;
+  maxS?: number;
+  maxSpeedMmMin?: number;
+  useM4?: boolean;
+  protocol: string;
+  port?: string;
+}
+
 export type ToolId =
   | 'select'
   | 'node'

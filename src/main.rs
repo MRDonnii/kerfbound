@@ -196,6 +196,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/serial-ports", get(list_serial_ports))
         .route("/api/network", get(get_network).post(set_network))
         .route("/api/materials", get(get_materials).post(save_materials))
+        .route("/api/machines", get(get_machines).post(save_machines))
         .route("/api/vinyl/archive", get(get_vinyl_archive).post(save_vinyl_archive))
         .route("/api/vinyl/archive/{id}", post(delete_vinyl_archive))
         .route("/api/history", get(get_job_history).post(add_job_history))
@@ -1493,6 +1494,27 @@ async fn save_materials(
     Json(val): Json<serde_json::Value>,
 ) -> Result<StatusCode, ApiError> {
     let path = app.0.data.join("materials.json");
+    let text = serde_json::to_string_pretty(&val)
+        .map_err(|e| error(StatusCode::BAD_REQUEST, e.to_string()))?;
+    fs::write(&path, text).map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn get_machines(State(app): State<App>) -> Result<Json<serde_json::Value>, ApiError> {
+    let path = app.0.data.join("machines.json");
+    match fs::read_to_string(&path) {
+        Ok(text) => Ok(Json(
+            serde_json::from_str(&text).unwrap_or_else(|_| serde_json::json!([])),
+        )),
+        Err(_) => Ok(Json(serde_json::json!([]))),
+    }
+}
+
+async fn save_machines(
+    State(app): State<App>,
+    Json(val): Json<serde_json::Value>,
+) -> Result<StatusCode, ApiError> {
+    let path = app.0.data.join("machines.json");
     let text = serde_json::to_string_pretty(&val)
         .map_err(|e| error(StatusCode::BAD_REQUEST, e.to_string()))?;
     fs::write(&path, text).map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;

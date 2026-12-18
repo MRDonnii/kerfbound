@@ -35,6 +35,7 @@ import { parseDxfToShapes } from './dxf';
 import { BooleanOp, performBoolean } from './boolean';
 import { resolveVectorizedShapes } from './textVector';
 import { parseGcodeToShapes, parseHpglToShapes, parseLbrnToProject } from './importers';
+import { DEFAULT_MACHINES } from './machines';
 import {
   CadShape,
   CameraCalibration,
@@ -44,6 +45,7 @@ import {
   LaserView,
   LayerConfig,
   MachineMode,
+  MachineProfile,
   MaterialPreset,
   NetworkInfo,
   ParkedVinylJob,
@@ -154,6 +156,8 @@ export const App: React.FC = () => {
   const [vinylConfig, setVinylConfig] = useState<VinylConfig>(DEFAULT_VINYL_CONFIG);
   const [laserOptions, setLaserOptions] = useState<LaserJobOptions>(DEFAULT_LASER_OPTIONS);
   const [materials, setMaterials] = useState<MaterialPreset[]>(DEFAULT_MATERIALS);
+  const [machines, setMachines] = useState<MachineProfile[]>(DEFAULT_MACHINES);
+  const [activeMachineId, setActiveMachineId] = useState<string>(DEFAULT_MACHINES[0].id);
   const [fontFamilies, setFontFamilies] = useState<string[]>([]);
 
   // Live hardware states
@@ -280,6 +284,12 @@ export const App: React.FC = () => {
     }).catch(() => {});
     api.getMaterials().then((m) => {
       if (Array.isArray(m) && m.length > 0) setMaterials(m);
+    }).catch(() => {});
+    api.getMachines().then((list) => {
+      if (Array.isArray(list) && list.length > 0) {
+        setMachines(list);
+        setActiveMachineId(list[0].id);
+      }
     }).catch(() => {});
     refreshHardware();
     const id = window.setInterval(refreshHardware, 2500);
@@ -876,6 +886,28 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleSelectMachine = useCallback((m: MachineProfile) => {
+    setActiveMachineId(m.id);
+    setMode(m.kind);
+    if (m.kind === 'laser') {
+      setLaserOptions((prev) => ({
+        ...prev,
+        bedWidth: m.widthMm,
+        bedHeight: m.heightMm,
+        maxS: m.maxS ?? prev.maxS,
+        useM4: m.useM4 ?? prev.useM4,
+      }));
+    } else {
+      setVinylConfig((prev) => ({
+        ...prev,
+        machineWidth: m.widthMm,
+        areaX: Math.min(prev.areaX, m.widthMm),
+      }));
+    }
+    setZoomFitNonce((n) => n + 1);
+    notify(`Skiftede til ${m.name}`);
+  }, [notify]);
+
   const handleUploadFont = async (file: File) => {
     try {
       const families = await api.uploadFont(file);
@@ -1170,7 +1202,14 @@ export const App: React.FC = () => {
     >
       <TopBar
         mode={mode}
-        onModeChange={setMode}
+        machines={machines}
+        activeMachineId={activeMachineId}
+        onSelectMachine={handleSelectMachine}
+        onModeChange={(nextMode) => {
+          setMode(nextMode);
+          const match = machines.find((x) => x.kind === nextMode);
+          if (match) handleSelectMachine(match);
+        }}
         projectName={projectName}
         onNewProject={() => setTemplatesOpen(true)}
         onOpenProject={handleOpenProject}
@@ -1705,8 +1744,12 @@ export const App: React.FC = () => {
       {settingsOpen && (
         <SettingsModal
           laser={laser}
+          machines={machines}
+          activeMachineId={activeMachineId}
           version={version}
           onRefresh={refreshHardware}
+          onMachinesUpdated={setMachines}
+          onSelectMachine={handleSelectMachine}
           onFontsUpdated={setFontFamilies}
           onUploadFont={handleUploadFont}
           onOpenHelp={openHelp}

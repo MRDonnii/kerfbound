@@ -4,23 +4,32 @@ import {
   Camera,
   Cpu,
   Download,
+  Flame,
   History,
+  Plus,
   RefreshCw,
   Save,
+  Scissors,
   Send,
   Settings,
+  Trash2,
   Upload,
   Usb,
   X,
 } from 'lucide-react';
 import { api } from '../api';
-import { JobHistoryEntry, LaserView, NotifyConfig } from '../types';
+import { JobHistoryEntry, LaserView, MachineMode, MachineProfile, NotifyConfig } from '../types';
+import { MACHINE_CATALOG } from '../machines';
 import { InfoButton } from './HelpModal';
 
 interface Props {
   laser: LaserView | null;
+  machines: MachineProfile[];
+  activeMachineId: string;
   version: string;
   onRefresh: () => void;
+  onMachinesUpdated: (next: MachineProfile[]) => void;
+  onSelectMachine: (machine: MachineProfile) => void;
   onFontsUpdated: (families: string[]) => void;
   onUploadFont: (file: File) => Promise<void>;
   onOpenHelp: (topicId: string) => void;
@@ -50,13 +59,25 @@ interface RelayForm {
 
 export const SettingsModal: React.FC<Props> = ({
   laser,
+  machines,
+  activeMachineId,
   version,
   onRefresh,
+  onMachinesUpdated,
+  onSelectMachine,
   onUploadFont,
   onOpenHelp,
   onClose,
 }) => {
-  const [tab, setTab] = useState<'grbl' | 'equipment' | 'usb' | 'history' | 'system'>('grbl');
+  const [tab, setTab] = useState<'machines' | 'grbl' | 'equipment' | 'usb' | 'history' | 'system'>('machines');
+  const [newMachine, setNewMachine] = useState({
+    name: '',
+    kind: 'laser' as MachineMode,
+    widthMm: 400,
+    heightMm: 400,
+    maxS: 1000,
+    maxSpeedMmMin: 10000,
+  });
   const [ports, setPorts] = useState<{ path: string; target: string | null }[]>([]);
   const [history, setHistory] = useState<JobHistoryEntry[]>([]);
   const [notifyCfg, setNotifyCfg] = useState<NotifyConfig>({ enabled: false, webhook_url: '' });
@@ -366,6 +387,9 @@ export const SettingsModal: React.FC<Props> = ({
         </div>
 
         <div className="dock-tabs">
+          <button className={`dock-tab ${tab === 'machines' ? 'active' : ''}`} onClick={() => setTab('machines')}>
+            <Plus size={13} /> Maskiner ({machines.length})
+          </button>
           <button className={`dock-tab ${tab === 'grbl' ? 'active' : ''}`} onClick={() => setTab('grbl')}>
             <Cpu size={13} /> GRBL
           </button>
@@ -384,6 +408,187 @@ export const SettingsModal: React.FC<Props> = ({
         </div>
 
         <div className="modal-body">
+          {tab === 'machines' && (
+            <>
+              <div className="card">
+                <div className="card-title">
+                  <span>Dine aktive maskiner ({machines.length})</span>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {machines.map((m) => (
+                    <div
+                      key={m.id}
+                      className="row-between"
+                      style={{
+                        background: 'var(--bg-input)',
+                        border: `1px solid ${m.id === activeMachineId ? 'var(--accent)' : 'var(--border)'}`,
+                        borderRadius: 6,
+                        padding: '7px 10px',
+                      }}
+                    >
+                      <div className="row" style={{ gap: 8 }}>
+                        {m.kind === 'laser' ? (
+                          <Flame size={14} color="#f97316" />
+                        ) : (
+                          <Scissors size={14} color="#06b6d4" />
+                        )}
+                        <div style={{ fontSize: 12 }}>
+                          <strong>{m.name}</strong>
+                          <div style={{ fontSize: 10.5, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+                            {m.kind === 'laser'
+                              ? `${m.widthMm}×${m.heightMm} mm · S${m.maxS ?? 1000} · ${m.protocol}`
+                              : `${m.widthMm} mm bredde · ${m.protocol}`}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="row">
+                        {m.id !== activeMachineId && (
+                          <button
+                            className="btn"
+                            style={{ padding: '3px 8px', fontSize: 11 }}
+                            onClick={() => onSelectMachine(m)}
+                          >
+                            Brug
+                          </button>
+                        )}
+                        <button
+                          className="btn btn-icon btn-ghost"
+                          style={{ width: 22, height: 22, color: '#f87171' }}
+                          disabled={machines.length <= 1}
+                          title="Fjern maskine"
+                          onClick={async () => {
+                            const next = machines.filter((x) => x.id !== m.id);
+                            onMachinesUpdated(next);
+                            await api.saveMachines(next).catch(() => {});
+                            setMsg(`Fjernede "${m.name}".`);
+                          }}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="card">
+                <div className="card-title">
+                  <span>Tilføj fra maskin-katalog (GRBL Laser &amp; HPGL Vinyl)</span>
+                </div>
+                <div className="form-grid">
+                  {MACHINE_CATALOG.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className="btn"
+                      style={{ justifyContent: 'space-between', padding: '6px 9px', fontSize: 11.5 }}
+                      onClick={async () => {
+                        const created: MachineProfile = {
+                          ...preset,
+                          id: `${preset.id}-${Date.now().toString(36)}`,
+                        };
+                        const next = [...machines, created];
+                        onMachinesUpdated(next);
+                        await api.saveMachines(next).catch(() => {});
+                        setMsg(`Tilføjede "${created.name}" til dine maskiner.`);
+                      }}
+                    >
+                      <span className="row" style={{ gap: 6, overflow: 'hidden' }}>
+                        {preset.kind === 'laser' ? (
+                          <Flame size={12} color="#f97316" />
+                        ) : (
+                          <Scissors size={12} color="#06b6d4" />
+                        )}
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {preset.name}
+                        </span>
+                      </span>
+                      <span style={{ color: 'var(--text-dim)', fontFamily: 'var(--font-mono)', fontSize: 10 }}>
+                        {preset.kind === 'laser' ? `${preset.widthMm}×${preset.heightMm}` : `${preset.widthMm}mm`}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="card">
+                <div className="card-title">
+                  <span>Opret egen maskine</span>
+                </div>
+                <div className="form-grid">
+                  <div className="field">
+                    <label>Navn</label>
+                    <input
+                      type="text"
+                      placeholder="Fx Garage-laser 600×400"
+                      value={newMachine.name}
+                      onChange={(e) => setNewMachine({ ...newMachine, name: e.target.value })}
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Type</label>
+                    <select
+                      value={newMachine.kind}
+                      onChange={(e) => setNewMachine({ ...newMachine, kind: e.target.value as MachineMode })}
+                    >
+                      <option value="laser">GRBL Laser</option>
+                      <option value="vinyl">HPGL/DMPL Vinylplotter</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label>Bredde (mm)</label>
+                    <input
+                      type="number"
+                      min={50}
+                      max={3000}
+                      value={newMachine.widthMm}
+                      onChange={(e) => setNewMachine({ ...newMachine, widthMm: Number(e.target.value) || 400 })}
+                    />
+                  </div>
+                  {newMachine.kind === 'laser' && (
+                    <div className="field">
+                      <label>Dybde (mm)</label>
+                      <input
+                        type="number"
+                        min={50}
+                        max={3000}
+                        value={newMachine.heightMm}
+                        onChange={(e) => setNewMachine({ ...newMachine, heightMm: Number(e.target.value) || 400 })}
+                      />
+                    </div>
+                  )}
+                </div>
+                <div className="row" style={{ justifyContent: 'flex-end' }}>
+                  <button
+                    className="btn btn-primary"
+                    disabled={!newMachine.name.trim()}
+                    onClick={async () => {
+                      const created: MachineProfile = {
+                        id: `custom-${Date.now().toString(36)}`,
+                        name: newMachine.name.trim(),
+                        kind: newMachine.kind,
+                        widthMm: newMachine.widthMm,
+                        heightMm: newMachine.kind === 'laser' ? newMachine.heightMm : 5000,
+                        maxS: newMachine.kind === 'laser' ? newMachine.maxS : undefined,
+                        maxSpeedMmMin: newMachine.kind === 'laser' ? newMachine.maxSpeedMmMin : undefined,
+                        useM4: newMachine.kind === 'laser' ? true : undefined,
+                        protocol: newMachine.kind === 'laser' ? 'GRBL 1.1+' : 'HPGL / DMPL',
+                      };
+                      const next = [...machines, created];
+                      onMachinesUpdated(next);
+                      await api.saveMachines(next).catch(() => {});
+                      onSelectMachine(created);
+                      setNewMachine({ ...newMachine, name: '' });
+                      setMsg(`Oprettede og valgte "${created.name}".`);
+                    }}
+                  >
+                    <Plus size={13} /> Opret &amp; brug maskine
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+
           {tab === 'grbl' && (
             <>
               <div className="row-between">
