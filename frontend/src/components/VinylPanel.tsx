@@ -2,6 +2,7 @@ import React from 'react';
 import { FlipHorizontal2, Layers, Play, Scissors, Square, Trash2 } from 'lucide-react';
 import { CadShape, LayerConfig, SystemStatus, VinylConfig } from '../types';
 import { getSelectionBounds } from '../geometry';
+import { InfoButton } from './HelpModal';
 
 interface Props {
   config: VinylConfig;
@@ -15,6 +16,7 @@ interface Props {
   onStartJob: (id: string) => void;
   onStopJob: (id: string) => void;
   onRemoveJob: (id: string) => void;
+  onOpenHelp: (topicId: string) => void;
 }
 
 const FOIL_PRESETS = ['305', '381', '500', '610', '762', '1000', '1220', '1350'];
@@ -31,6 +33,7 @@ export const VinylPanel: React.FC<Props> = ({
   onStartJob,
   onStopJob,
   onRemoveJob,
+  onOpenHelp,
 }) => {
   const activeShapes = shapes.filter(
     (s) =>
@@ -62,7 +65,10 @@ export const VinylPanel: React.FC<Props> = ({
 
       <div className="card">
         <div className="card-title">
-          <span>Megacut · Folie &amp; Skæreopsætning</span>
+          <span className="row">
+            Megacut · Folie &amp; Skæreopsætning
+            <InfoButton topicId="vinyl-studio" onOpenHelp={onOpenHelp} />
+          </span>
         </div>
 
         <div className="field">

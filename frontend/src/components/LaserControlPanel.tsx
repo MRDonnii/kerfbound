@@ -16,6 +16,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { LaserJobOptions, LaserView, OriginAnchor, StartFrom, ToolsStatus } from '../types';
+import { InfoButton } from './HelpModal';
 
 interface Props {
   laser: LaserView | null;
@@ -33,6 +34,7 @@ interface Props {
   onStopJob: () => void;
   onOpenMaterialTest: () => void;
   onReadProfile: () => void;
+  onOpenHelp: (topicId: string) => void;
 }
 
 const ANCHORS: OriginAnchor[] = ['tl', 'tc', 'tr', 'ml', 'mc', 'mr', 'bl', 'bc', 'br'];
@@ -53,6 +55,7 @@ export const LaserControlPanel: React.FC<Props> = ({
   onStopJob,
   onOpenMaterialTest,
   onReadProfile,
+  onOpenHelp,
 }) => {
   const [jogStep, setJogStep] = useState(10);
   const [fireOn, setFireOn] = useState(false);
@@ -70,7 +73,10 @@ export const LaserControlPanel: React.FC<Props> = ({
     <>
       <div className="card">
         <div className="card-title">
-          <span>Job-afvikling</span>
+          <span className="row">
+            Job-afvikling
+            <InfoButton topicId="laser-control-origin" onOpenHelp={onOpenHelp} />
+          </span>
           <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--text)' }}>
             {laser?.position?.state || 'Offline'}
           </span>
@@ -197,7 +203,10 @@ export const LaserControlPanel: React.FC<Props> = ({
 
       <div className="card">
         <div className="card-title">
-          <span>Værksted &amp; Udstyr</span>
+          <span className="row">
+            Værksted &amp; Udstyr
+            <InfoButton topicId="material-test" onOpenHelp={onOpenHelp} />
+          </span>
           <button className="btn btn-ghost" style={{ padding: '2px 6px', fontSize: 11 }} onClick={onReadProfile}>
             Læs GRBL
           </button>

@@ -2,14 +2,16 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle2, ExternalLink, Network, RefreshCw, X } from 'lucide-react';
 import { api } from '../api';
 import { NetworkInfo } from '../types';
+import { InfoButton } from './HelpModal';
 
 interface Props {
   initial: NetworkInfo | null;
   onClose: () => void;
   onRefresh: () => void;
+  onOpenHelp: (topicId: string) => void;
 }
 
-export const NetworkModal: React.FC<Props> = ({ initial, onClose, onRefresh }) => {
+export const NetworkModal: React.FC<Props> = ({ initial, onClose, onRefresh, onOpenHelp }) => {
   const [info, setInfo] = useState<NetworkInfo | null>(initial);
   const [method, setMethod] = useState<'auto' | 'manual'>(
     initial?.method === 'manual' ? 'manual' : 'auto'
@@ -81,6 +83,7 @@ export const NetworkModal: React.FC<Props> = ({ initial, onClose, onRefresh }) =
           <span className="row">
             <Network size={16} color="var(--accent)" />
             Netværk · Fast IP / DHCP
+            <InfoButton topicId="network-ip-dhcp" onOpenHelp={onOpenHelp} />
           </span>
           <button className="btn btn-icon btn-ghost" onClick={onClose}>
             <X size={16} />

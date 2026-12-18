@@ -10,6 +10,7 @@ import {
   generateMaterialTestShapes,
 } from '../generators';
 import { CadShape, LaserJobOptions } from '../types';
+import { InfoButton } from './HelpModal';
 
 type GenTab = 'mattest' | 'box' | 'array' | 'shapes';
 
@@ -20,6 +21,7 @@ interface Props {
   laserOptions: LaserJobOptions;
   onAddShapes: (shapes: CadShape[], label: string) => void;
   onRunMaterialTestGcode: (gcode: string) => void;
+  onOpenHelp: (topicId: string) => void;
   onClose: () => void;
 }
 
@@ -30,6 +32,7 @@ export const GeneratorsModal: React.FC<Props> = ({
   laserOptions,
   onAddShapes,
   onRunMaterialTestGcode,
+  onOpenHelp,
   onClose,
 }) => {
   const [tab, setTab] = useState<GenTab>(initialTab);
@@ -72,6 +75,10 @@ export const GeneratorsModal: React.FC<Props> = ({
           <span className="row">
             <Sparkles size={16} color="var(--accent)" />
             Værksteds-generatorer
+            <InfoButton
+              topicId={tab === 'mattest' ? 'material-test' : 'box-maker-array'}
+              onOpenHelp={onOpenHelp}
+            />
           </span>
           <button className="btn btn-icon btn-ghost" onClick={onClose}>
             <X size={16} />

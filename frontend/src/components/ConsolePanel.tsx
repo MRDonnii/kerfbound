@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Send, Trash2 } from 'lucide-react';
+import { InfoButton } from './HelpModal';
 
 export interface ConsoleEntry {
   dir: 'tx' | 'rx' | 'err';
@@ -10,11 +11,12 @@ interface Props {
   log: ConsoleEntry[];
   onSend: (command: string) => void;
   onClear: () => void;
+  onOpenHelp: (topicId: string) => void;
 }
 
 const QUICK_CMDS = ['?', '$$', '$G', '$#', '$X', '$H', 'G92 X0 Y0'];
 
-export const ConsolePanel: React.FC<Props> = ({ log, onSend, onClear }) => {
+export const ConsolePanel: React.FC<Props> = ({ log, onSend, onClear, onOpenHelp }) => {
   const [input, setInput] = useState('');
 
   const submit = (e: React.FormEvent) => {
@@ -27,7 +29,10 @@ export const ConsolePanel: React.FC<Props> = ({ log, onSend, onClear }) => {
   return (
     <div className="card">
       <div className="card-title">
-        <span>GRBL Konsol</span>
+        <span className="row">
+          GRBL Konsol
+          <InfoButton topicId="grbl-console" onOpenHelp={onOpenHelp} />
+        </span>
         <button className="btn btn-ghost btn-icon" onClick={onClear} title="Ryd konsol">
           <Trash2 size={13} />
         </button>

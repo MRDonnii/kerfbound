@@ -1,6 +1,7 @@
 import React from 'react';
 import { Eye, EyeOff, Power, Wind } from 'lucide-react';
 import { LayerConfig, LayerMode, MaterialPreset } from '../types';
+import { InfoButton } from './HelpModal';
 
 interface Props {
   layers: Record<number, LayerConfig>;
@@ -9,6 +10,7 @@ interface Props {
   materials: MaterialPreset[];
   onSelectLayer: (id: number) => void;
   onUpdateLayer: (id: number, patch: Partial<LayerConfig>) => void;
+  onOpenHelp: (topicId: string) => void;
 }
 
 export const CutsLayersPanel: React.FC<Props> = ({
@@ -18,6 +20,7 @@ export const CutsLayersPanel: React.FC<Props> = ({
   materials,
   onSelectLayer,
   onUpdateLayer,
+  onOpenHelp,
 }) => {
   const activeLayers = Array.from(usedLayerIds)
     .sort((a, b) => a - b)
@@ -44,7 +47,10 @@ export const CutsLayersPanel: React.FC<Props> = ({
     <>
       <div className="card">
         <div className="card-title">
-          <span>Aktive skære- &amp; graveringslag</span>
+          <span className="row">
+            Aktive skære- &amp; graveringslag
+            <InfoButton topicId="layers-cuts" onOpenHelp={onOpenHelp} />
+          </span>
           <span>{activeLayers.length} i brug</span>
         </div>
 
@@ -113,6 +119,7 @@ export const CutsLayersPanel: React.FC<Props> = ({
                 {current.code}
               </span>
               Lagindstillinger
+              <InfoButton topicId="kerf-overscan-tabs" onOpenHelp={onOpenHelp} />
             </span>
             <select
               style={{

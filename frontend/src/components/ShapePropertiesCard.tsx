@@ -1,14 +1,16 @@
 import React from 'react';
 import { Image as ImageIcon, Sliders, Spline } from 'lucide-react';
 import { CadShape, DitherMode, ImageShape } from '../types';
+import { InfoButton } from './HelpModal';
 
 interface Props {
   shape: CadShape;
   onUpdate: (patch: Partial<CadShape>) => void;
   onOpenTrace: (img: ImageShape) => void;
+  onOpenHelp: (topicId: string) => void;
 }
 
-export const ShapePropertiesCard: React.FC<Props> = ({ shape, onUpdate, onOpenTrace }) => {
+export const ShapePropertiesCard: React.FC<Props> = ({ shape, onUpdate, onOpenTrace, onOpenHelp }) => {
   if (shape.kind === 'rect') {
     return (
       <div className="card">
@@ -120,7 +122,10 @@ export const ShapePropertiesCard: React.FC<Props> = ({ shape, onUpdate, onOpenTr
     return (
       <div className="card">
         <div className="card-title">
-          <span className="row"><ImageIcon size={12} /> Billede · Raster &amp; Dithering</span>
+          <span className="row">
+            <ImageIcon size={12} /> Billede · Raster &amp; Dithering
+            <InfoButton topicId="image-dithering" onOpenHelp={onOpenHelp} />
+          </span>
         </div>
 
         <div className="form-grid">

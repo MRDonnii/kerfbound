@@ -54,6 +54,7 @@ import { LibraryPanel } from './components/LibraryPanel';
 import { CameraPanel } from './components/CameraPanel';
 import { GeneratorsModal } from './components/GeneratorsModal';
 import { ImageTraceModal } from './components/ImageTraceModal';
+import { HelpModal } from './components/HelpModal';
 
 type RightTab = 'layers' | 'laser' | 'library' | 'camera' | 'console';
 
@@ -124,6 +125,13 @@ export const App: React.FC = () => {
   const [networkOpen, setNetworkOpen] = useState(false);
   const [generatorsOpen, setGeneratorsOpen] = useState(false);
   const [traceTarget, setTraceTarget] = useState<ImageShape | null>(null);
+  const [helpState, setHelpState] = useState<{ open: boolean; topicId: string | null }>({
+    open: false,
+    topicId: null,
+  });
+  const openHelp = useCallback((topicId?: string) => {
+    setHelpState({ open: true, topicId: topicId ?? null });
+  }, []);
   const [cameraCalibration, setCameraCalibration] = useState<CameraCalibration>(() => {
     try {
       const saved = localStorage.getItem('kerfbound-cam-cal');
@@ -214,6 +222,11 @@ export const App: React.FC = () => {
   // Keyboard shortcuts (LightBurn-style)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F1') {
+        e.preventDefault();
+        openHelp();
+        return;
+      }
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
@@ -596,6 +609,7 @@ export const App: React.FC = () => {
         vinyl={vinylStatus}
         network={network}
         onOpenNetwork={() => setNetworkOpen(true)}
+        onOpenHelp={openHelp}
         version={version}
       />
 
@@ -715,6 +729,7 @@ export const App: React.FC = () => {
                       )
                     }
                     onOpenTrace={(img) => setTraceTarget(img)}
+                    onOpenHelp={openHelp}
                   />
                 )}
 
@@ -728,6 +743,7 @@ export const App: React.FC = () => {
                     onUpdateLayer={(id, patch) =>
                       setLayers((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }))
                     }
+                    onOpenHelp={openHelp}
                   />
                 )}
                 {rightTab === 'laser' && (
@@ -788,6 +804,7 @@ export const App: React.FC = () => {
                         notify('GRBL-profil indlæst');
                       })
                     }
+                    onOpenHelp={openHelp}
                   />
                 )}
                 {rightTab === 'library' && (
@@ -814,6 +831,7 @@ export const App: React.FC = () => {
                       setMaterials(next);
                       api.saveMaterials(next).then(() => notify('Materialebibliotek gemt på Pi')).catch(() => {});
                     }}
+                    onOpenHelp={openHelp}
                   />
                 )}
                 {rightTab === 'camera' && (
@@ -823,6 +841,7 @@ export const App: React.FC = () => {
                     onToggleOverlay={() => setCameraOverlay((v) => !v)}
                     onUpdateCalibration={updateCameraCal}
                     onResetCalibration={() => updateCameraCal(DEFAULT_CAM_CAL)}
+                    onOpenHelp={openHelp}
                   />
                 )}
                 {rightTab === 'console' && (
@@ -830,6 +849,7 @@ export const App: React.FC = () => {
                     log={consoleLog}
                     onSend={handleSendConsole}
                     onClear={() => setConsoleLog([])}
+                    onOpenHelp={openHelp}
                   />
                 )}
               </div>
@@ -853,6 +873,7 @@ export const App: React.FC = () => {
                       )
                     }
                     onOpenTrace={(img) => setTraceTarget(img)}
+                    onOpenHelp={openHelp}
                   />
                 )}
                 <VinylPanel
@@ -882,6 +903,7 @@ export const App: React.FC = () => {
                       await refreshHardware();
                     })
                   }
+                  onOpenHelp={openHelp}
                 />
               </div>
             </>
@@ -907,6 +929,7 @@ export const App: React.FC = () => {
           onRefresh={() => {
             api.getNetwork().then(setNetwork).catch(() => {});
           }}
+          onOpenHelp={openHelp}
         />
       )}
 
@@ -928,6 +951,7 @@ export const App: React.FC = () => {
               notify(res.stopped ? 'Materialetest stoppet' : 'Materialetest færdig!');
             })
           }
+          onOpenHelp={openHelp}
           onClose={() => setGeneratorsOpen(false)}
         />
       )}
@@ -943,6 +967,13 @@ export const App: React.FC = () => {
             notify(`Sporede ${paths.length} vektor-konturer fra billedet`);
           }}
           onClose={() => setTraceTarget(null)}
+        />
+      )}
+
+      {helpState.open && (
+        <HelpModal
+          initialTopicId={helpState.topicId}
+          onClose={() => setHelpState({ open: false, topicId: null })}
         />
       )}
 

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Camera, Eye, RefreshCw, RotateCcw } from 'lucide-react';
 import { CameraCalibration } from '../types';
+import { InfoButton } from './HelpModal';
 
 interface Props {
   overlayEnabled: boolean;
@@ -8,6 +9,7 @@ interface Props {
   onToggleOverlay: () => void;
   onUpdateCalibration: (patch: Partial<CameraCalibration>) => void;
   onResetCalibration: () => void;
+  onOpenHelp: (topicId: string) => void;
 }
 
 export const CameraPanel: React.FC<Props> = ({
@@ -16,6 +18,7 @@ export const CameraPanel: React.FC<Props> = ({
   onToggleOverlay,
   onUpdateCalibration,
   onResetCalibration,
+  onOpenHelp,
 }) => {
   const [nonce, setNonce] = useState(Date.now());
 
@@ -23,7 +26,10 @@ export const CameraPanel: React.FC<Props> = ({
     <>
       <div className="card">
         <div className="card-title">
-          <span className="row"><Camera size={13} /> Live Laser-kamera</span>
+          <span className="row">
+            <Camera size={13} /> Live Laser-kamera
+            <InfoButton topicId="camera-overlay" onOpenHelp={onOpenHelp} />
+          </span>
           <button className="btn btn-icon btn-ghost" onClick={() => setNonce(Date.now())} title="Opdatér billede">
             <RefreshCw size={13} />
           </button>

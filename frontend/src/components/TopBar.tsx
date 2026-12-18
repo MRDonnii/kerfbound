@@ -5,6 +5,7 @@ import {
   FilePlus,
   Flame,
   FolderOpen,
+  HelpCircle,
   ImagePlus,
   Network,
   Play,
@@ -33,6 +34,7 @@ interface Props {
   vinyl: SystemStatus | null;
   network: NetworkInfo | null;
   onOpenNetwork: () => void;
+  onOpenHelp: (topicId?: string) => void;
   version: string;
 }
 
@@ -54,6 +56,7 @@ export const TopBar: React.FC<Props> = ({
   vinyl,
   network,
   onOpenNetwork,
+  onOpenHelp,
   version,
 }) => {
   const projectInputRef = useRef<HTMLInputElement>(null);
@@ -192,6 +195,14 @@ export const TopBar: React.FC<Props> = ({
           {network?.ip
             ? `${network.method === 'manual' ? 'Fast' : 'DHCP'} · ${network.ip}`
             : 'Netværk'}
+        </button>
+
+        <button
+          className="btn btn-ghost"
+          onClick={() => onOpenHelp()}
+          title="Åbn søgbar guide & hjælp (F1)"
+        >
+          <HelpCircle size={15} /> Hjælp
         </button>
 
         <div className="status-pill" title={laser?.port || 'Laser USB'}>

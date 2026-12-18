@@ -2,12 +2,14 @@ import React, { useState } from 'react';
 import { BookOpen, Check, Plus, Trash2 } from 'lucide-react';
 import { LayerMode, MaterialPreset } from '../types';
 import { uid } from '../geometry';
+import { InfoButton } from './HelpModal';
 
 interface Props {
   materials: MaterialPreset[];
   activeLayerCode: string;
   onApply: (preset: MaterialPreset) => void;
   onSaveMaterials: (next: MaterialPreset[]) => void;
+  onOpenHelp: (topicId: string) => void;
 }
 
 export const LibraryPanel: React.FC<Props> = ({
@@ -15,6 +17,7 @@ export const LibraryPanel: React.FC<Props> = ({
   activeLayerCode,
   onApply,
   onSaveMaterials,
+  onOpenHelp,
 }) => {
   const [query, setQuery] = useState('');
   const [adding, setAdding] = useState(false);
@@ -47,7 +50,10 @@ export const LibraryPanel: React.FC<Props> = ({
     <>
       <div className="card">
         <div className="card-title">
-          <span className="row"><BookOpen size={13} /> Materialebibliotek</span>
+          <span className="row">
+            <BookOpen size={13} /> Materialebibliotek
+            <InfoButton topicId="material-library" onOpenHelp={onOpenHelp} />
+          </span>
           <button className="btn btn-primary" style={{ padding: '3px 8px', fontSize: 11 }} onClick={() => setAdding(!adding)}>
             <Plus size={12} /> Ny profil
           </button>
