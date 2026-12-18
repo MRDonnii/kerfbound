@@ -377,6 +377,23 @@ export const App: React.FC = () => {
     });
   };
 
+  const handleRemoveLayer = (id: number) => {
+    const remaining = visibleLayerIds.filter((lid) => lid !== id);
+    if (remaining.length === 0) return;
+    const fallbackId = remaining[0];
+    const countOnLayer = shapes.filter((s) => s.layerId === id).length;
+    if (countOnLayer > 0) {
+      const ok = window.confirm(
+        `Lag ${layers[id].code} bruges af ${countOnLayer} objekt(er).\nVil du fjerne laget fra listen og flytte objekterne til ${layers[fallbackId].code}?`
+      );
+      if (!ok) return;
+      commitShapes(shapes.map((s) => (s.layerId === id ? { ...s, layerId: fallbackId } : s)));
+    }
+    setPinnedLayerIds((prev) => prev.filter((lid) => lid !== id));
+    if (activeLayerId === id) setActiveLayerId(fallbackId);
+    notify(`Fjernede lag ${layers[id].code}`);
+  };
+
   const handleSelectLayerPalette = (layerId: number) => {
     setActiveLayerId(layerId);
     if (selectedIds.length > 0) {
@@ -853,6 +870,7 @@ export const App: React.FC = () => {
                     onSelectLayer={setActiveLayerId}
                     onAddLayer={handleAddLayer}
                     onMoveLayer={handleMoveLayer}
+                    onRemoveLayer={handleRemoveLayer}
                     onAssignSelectedToLayer={handleSelectLayerPalette}
                     onUpdateLayer={(id, patch) =>
                       setLayers((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }))

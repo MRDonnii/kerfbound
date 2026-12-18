@@ -14,6 +14,7 @@ interface Props {
   onSelectLayer: (id: number) => void;
   onAddLayer: (preset?: 'cut' | 'engrave' | 'fine') => void;
   onMoveLayer: (id: number, dir: -1 | 1) => void;
+  onRemoveLayer: (id: number) => void;
   onAssignSelectedToLayer: (id: number) => void;
   onUpdateLayer: (id: number, patch: Partial<LayerConfig>) => void;
   onOpenHelp: (topicId: string) => void;
@@ -29,6 +30,7 @@ export const CutsLayersPanel: React.FC<Props> = ({
   onSelectLayer,
   onAddLayer,
   onMoveLayer,
+  onRemoveLayer,
   onAssignSelectedToLayer,
   onUpdateLayer,
   onOpenHelp,
@@ -143,7 +145,7 @@ export const CutsLayersPanel: React.FC<Props> = ({
                   key={l.id}
                   className={`layer-row ${l.id === activeLayerId ? 'selected' : ''}`}
                   style={{
-                    gridTemplateColumns: '16px 26px 1fr 48px 38px 20px 20px 22px 22px',
+                    gridTemplateColumns: '16px 26px 1fr 42px 34px 18px 18px 18px 18px 18px',
                     opacity: hasObjects ? 1 : 0.72,
                   }}
                   onClick={() => onSelectLayer(l.id)}
@@ -205,7 +207,7 @@ export const CutsLayersPanel: React.FC<Props> = ({
                   <button
                     type="button"
                     className="btn btn-icon btn-ghost"
-                    style={{ width: 20, height: 20 }}
+                    style={{ width: 18, height: 18 }}
                     title={l.show ? 'Skjul lag' : 'Vis lag'}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -213,6 +215,19 @@ export const CutsLayersPanel: React.FC<Props> = ({
                     }}
                   >
                     {l.show ? <Eye size={11} /> : <EyeOff size={11} color="#5c6b82" />}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-icon btn-ghost"
+                    style={{ width: 18, height: 18, color: '#f87171' }}
+                    disabled={orderedLayers.length <= 1}
+                    title="Fjern lag fra listen"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRemoveLayer(l.id);
+                    }}
+                  >
+                    <Trash2 size={11} />
                   </button>
                 </div>
               );
