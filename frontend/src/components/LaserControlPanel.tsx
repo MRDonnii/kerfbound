@@ -4,14 +4,17 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Bookmark,
   Crosshair,
   Fan,
   Flame,
   Home,
+  MapPin,
   Pause,
   Play,
   RotateCcw,
   Square,
+  Trash2,
   Wind,
   Zap,
 } from 'lucide-react';
@@ -26,6 +29,7 @@ interface Props {
   onUpdateOptions: (patch: Partial<LaserJobOptions>) => void;
   onHome: () => void;
   onJog: (x: number, y: number, step: number) => void;
+  onGotoMachinePos: (x: number, y: number) => void;
   onFire: (on: boolean, power: number) => void;
   onRealtime: (action: 'pause' | 'resume' | 'reset') => void;
   onToggleTool: (name: 'exhaust' | 'air', on: boolean) => void;
@@ -47,6 +51,7 @@ export const LaserControlPanel: React.FC<Props> = ({
   onUpdateOptions,
   onHome,
   onJog,
+  onGotoMachinePos,
   onFire,
   onRealtime,
   onToggleTool,
@@ -60,6 +65,36 @@ export const LaserControlPanel: React.FC<Props> = ({
   const [jogStep, setJogStep] = useState(10);
   const [fireOn, setFireOn] = useState(false);
   const [firePower, setFirePower] = useState(1.5);
+  const [savedPositions, setSavedPositions] = useState<{ id: string; name: string; x: number; y: number }[]>(() => {
+    try {
+      const raw = localStorage.getItem('kerfbound-saved-pos');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const saveCurrentPos = () => {
+    const name = window.prompt('Navn på gemt position (fx "Hjørne-jig", "Midten"):', `Position ${savedPositions.length + 1}`);
+    if (!name || !name.trim()) return;
+    const next = [...savedPositions, { id: String(Date.now()), name: name.trim(), x: pos[0], y: pos[1] }];
+    setSavedPositions(next);
+    try {
+      localStorage.setItem('kerfbound-saved-pos', JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
+
+  const removeSavedPos = (id: string) => {
+    const next = savedPositions.filter((p) => p.id !== id);
+    setSavedPositions(next);
+    try {
+      localStorage.setItem('kerfbound-saved-pos', JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
 
   const pos = laser?.position?.machine ?? [0, 0, 0];
 
@@ -208,6 +243,41 @@ export const LaserControlPanel: React.FC<Props> = ({
             />
           </label>
         </div>
+      </div>
+
+      <div className="card">
+        <div className="card-title">
+          <span className="row"><Bookmark size={12} /> Gemte positioner</span>
+          <button className="btn" style={{ padding: '2px 7px', fontSize: 11 }} onClick={saveCurrentPos}>
+            <MapPin size={11} /> Gem nuværende
+          </button>
+        </div>
+        {savedPositions.length === 0 ? (
+          <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>
+            Gem faste punkter på bordet (fx jigs) for 1-klik kørsel.
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {savedPositions.map((p) => (
+              <div key={p.id} className="row-between" style={{ background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 5, padding: '4px 7px', fontSize: 11 }}>
+                <span>
+                  <strong>{p.name}</strong>{' '}
+                  <span style={{ color: 'var(--text-dim)', fontFamily: 'var(--font-mono)' }}>
+                    ({p.x.toFixed(0)}, {p.y.toFixed(0)})
+                  </span>
+                </span>
+                <div className="row">
+                  <button className="btn" style={{ padding: '2px 7px', fontSize: 11 }} disabled={busy} onClick={() => onGotoMachinePos(p.x, p.y)}>
+                    Kør til
+                  </button>
+                  <button className="btn btn-icon btn-ghost" style={{ width: 20, height: 20 }} onClick={() => removeSavedPos(p.id)}>
+                    <Trash2 size={11} />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="card">

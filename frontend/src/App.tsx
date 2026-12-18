@@ -11,11 +11,14 @@ import {
   autoNestShapes,
   convertToPath,
   createOffsetShape,
-  createWeldShape,
+  distributeShapes,
   exportShapesToSvg,
   generateFrameGcode,
   generateLaserGcode,
+  generateRegistrationMarks,
   generateTestCutSvg,
+  generateTileGuides,
+  generateVinylPreview,
   getSelectionBounds,
   mirrorShape,
   moveShape,
@@ -55,6 +58,7 @@ import { LaserControlPanel } from './components/LaserControlPanel';
 import { ConsoleEntry, ConsolePanel } from './components/ConsolePanel';
 import { VinylPanel } from './components/VinylPanel';
 import { PreviewModal } from './components/PreviewModal';
+import { VinylPreviewModal } from './components/VinylPreviewModal';
 import { NetworkModal } from './components/NetworkModal';
 import { ShapePropertiesCard } from './components/ShapePropertiesCard';
 import { LibraryPanel } from './components/LibraryPanel';
@@ -168,6 +172,7 @@ export const App: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [consoleLog, setConsoleLog] = useState<ConsoleEntry[]>([]);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [vinylPreviewOpen, setVinylPreviewOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const notify = useCallback((msg: string) => {
@@ -789,6 +794,11 @@ export const App: React.FC = () => {
     [gcodeShapes, layers, laserOptions]
   );
 
+  const vinylPreviewResult = useMemo(
+    () => (vinylPreviewOpen ? generateVinylPreview(shapes, vinylConfig) : null),
+    [vinylPreviewOpen, shapes, vinylConfig]
+  );
+
   const handleExportGcode = () => {
     const blob = new Blob([gcodeResult.gcode], { type: 'text/plain' });
     const a = document.createElement('a');
@@ -922,7 +932,10 @@ export const App: React.FC = () => {
         onImportImage={handleImportImage}
         onOpenGenerators={() => setGeneratorsOpen(true)}
         onExportGcode={handleExportGcode}
-        onOpenPreview={() => setPreviewOpen(true)}
+        onOpenPreview={() => {
+          if (mode === 'laser') setPreviewOpen(true);
+          else setVinylPreviewOpen(true);
+        }}
         cameraOverlay={cameraOverlay}
         onToggleCameraOverlay={() => setCameraOverlay((v) => !v)}
         laser={laser}
@@ -944,6 +957,7 @@ export const App: React.FC = () => {
         onUpdateRotation={handleUpdateRotation}
         onMirror={handleMirror}
         onAlign={handleAlign}
+        onDistribute={(axis) => commitShapes(distributeShapes(shapes, selectedIds, axis))}
         onOffset={handleOffset}
         onWeld={handleWeld}
         onGroup={handleGroup}
@@ -1099,6 +1113,12 @@ export const App: React.FC = () => {
                         setLaser(await api.jogLaser(x, y, step));
                       })
                     }
+                    onGotoMachinePos={(x, y) =>
+                      withBusy(async () => {
+                        await api.consoleLaser(`G90\nG0 X${x.toFixed(2)} Y${y.toFixed(2)}`);
+                        notify(`Kørte til X:${x.toFixed(1)} Y:${y.toFixed(1)} mm`);
+                      })
+                    }
                     onFire={(on, power) =>
                       withBusy(async () => {
                         setLaser(await api.fireLaser(on, power));
@@ -1227,6 +1247,25 @@ export const App: React.FC = () => {
                     notify(`Pakkede ${nested.length} objekt(er) tæt på ${vinylConfig.areaX} mm rulle`);
                   }}
                   onTestCut={handleVinylTestCut}
+                  onOpenPreview={() => setVinylPreviewOpen(true)}
+                  onAddRegMarks={() => {
+                    const b = getSelectionBounds(selectedShapes.length > 0 ? selectedShapes : shapes);
+                    if (!b) return;
+                    const marks = generateRegistrationMarks(b, 0);
+                    commitShapes([...shapes, ...marks]);
+                    notify('Indsatte 4 Print & Cut registreringsmærker');
+                  }}
+                  onAddTileGuides={() => {
+                    const b = getSelectionBounds(shapes);
+                    if (!b) return;
+                    const guides = generateTileGuides(b, vinylConfig.areaX, 10, 0);
+                    if (guides.length === 0) {
+                      notify(`Designet (${Math.round(b.width)} mm) er allerede smallere end folierullen (${vinylConfig.areaX} mm).`);
+                      return;
+                    }
+                    commitShapes([...shapes, ...guides]);
+                    notify(`Indsatte ${guides.length} bane-delingslinje(r) med 10 mm overlap`);
+                  }}
                   onParkJob={handleParkVinylJob}
                   onLoadParkedJob={(job) => {
                     setProjectName(job.name);
@@ -1279,6 +1318,15 @@ export const App: React.FC = () => {
           onClose={() => setPreviewOpen(false)}
           onDownload={handleExportGcode}
           onRunOnLaser={handleRunLaserJob}
+        />
+      )}
+
+      {vinylPreviewOpen && vinylPreviewResult && (
+        <VinylPreviewModal
+          result={vinylPreviewResult}
+          rollWidthMm={vinylConfig.areaX}
+          onClose={() => setVinylPreviewOpen(false)}
+          onSendToQueue={handleSendVinyl}
         />
       )}
 

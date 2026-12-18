@@ -124,17 +124,17 @@ export const HELP_TOPICS: HelpTopic[] = [
   },
   {
     id: 'material-library',
-    title: 'Materialebibliotek (Gemte profiler)',
+    title: 'Materialebibliotek & LightBurn .clb Import/Eksport',
     category: 'laser',
-    summary: 'Gem dine gennemtestede skære- og graveringsindstillinger på Raspberry Pi’en.',
-    keywords: ['bibliotek', 'materialer', 'presets', 'profiler', 'krydsfiner', 'akryl', 'skifer', 'læder'],
+    summary: 'Gem dine egne profiler på Pi’en eller importér færdige LightBurn .clb-materialebiblioteker.',
+    keywords: ['bibliotek', 'materialer', 'presets', 'profiler', 'clb', 'lightburn', 'krydsfiner', 'akryl', 'skifer', 'læder'],
     whatItDoes:
-      'Opbevarer alle dine egne materialeprofiler i materials.json på Pi’en, så du kan anvende dem på et lag med 1 klik.',
+      'Opbevarer alle dine materialeprofiler i materials.json på Pi’en og understøtter både import og eksport af ægte LightBurn .clb-filer.',
     steps: [
       'Åbn fanen Bib. i højre panel.',
-      'Søg efter materiale eller tykkelse i søgefeltet.',
+      'Klik på Upload-ikonet for at importere en LightBurn .clb-fil (hastigheder konverteres automatisk fra mm/s til mm/min).',
       'Klik på lag-knappen (fx C00) ved en profil for at overføre alle indstillinger til det aktive lag.',
-      'Klik "+ Ny profil" for at oprette og gemme dine egne materialer.',
+      'Klik "+ Ny" for at oprette dine egne materialer, eller Download-ikonet for at eksportere som .clb.',
     ],
   },
   {
@@ -204,22 +204,22 @@ export const HELP_TOPICS: HelpTopic[] = [
   },
   {
     id: 'vinyl-studio',
-    title: 'Megacut Vinyl Studio (Folie, HTV, Farvelag & Kø)',
+    title: 'Megacut Vinyl Studio (Forhåndsvisning, Parkering, Auto-Nest & Test Cut)',
     category: 'vinyl',
-    summary: 'Opsætning af foliebredde, tekstilfolie (spejlvending), afpilningslinjer, farvelag og folieforbrug.',
-    keywords: ['vinyl', 'megacut', 'plotter', 'folie', 'htv', 'spejlvend', 'weeding', 'afpilning', 'overcut', 'jobkø', 'farvelag'],
+    summary: 'SignMaster-inspireret vinylstyring med live skæresimulering, job-parkering på Pi’en, Auto-Nest, Test Cut, Power-Weeding, Reg. mærker og Bane-deling.',
+    keywords: ['vinyl', 'megacut', 'signmaster', 'plotter', 'folie', 'htv', 'spejlvend', 'weeding', 'afpilning', 'overcut', 'blade offset', 'jobkø', 'parkering', 'arkiv', 'auto-nest', 'pak på rulle', 'test cut', 'forhåndsvisning', 'simulering', 'hastighed', 'reg mærker', 'bane-deling', 'tiling'],
     whatItDoes:
-      'Konverterer dine vektorer på arbejdsfladen til HPGL-skæredata og styrer din 1350 mm Megacut vinylplotter.',
+      'Konverterer dine vektorer på arbejdsfladen til HPGL-skæredata og lader dig simulere hele skæresekvensen med justerbar hastighed (0.5×–40×) før du skærer.',
     steps: [
-      'Skift til "Vinyl · Megacut" i topbaren.',
-      'Vælg din foliebredde (fx 305, 500, 610 eller 1220 mm) — arbejdsfladen og folieforbrugs-estimatet opdateres straks.',
-      'Ved tekstilfolie (HTV/strygefolie): slå altid "Spejlvend" til!',
-      'Har du lavet et flerfarvet klistermærke med flere lag (C00, C01…), kan du vælge ét lag ad gangen under "Skær foliefarve / lag".',
-      'Slå "Afpilningsramme" og evt. "Vandret afpilningslinje" til, klik "Læg i skærekø" og derefter "Start".',
+      'Skift til "Vinyl · Megacut" i topbaren (alle laser-lag skjules automatisk så fladen er 100 % dedikeret til vinylskæring).',
+      'Vælg foliebredde (305–1350 mm), slå "Spejlvend" til ved tekstilfolie (HTV), og brug "Pak på rulle" for automatisk Auto-Nesting med minimalt spild.',
+      'Klik "Forhåndsvis skæring" (eller Forhåndsvis i topbaren) for at starte simuleringen: styr hastigheden (0.5× til 40×), pause/spol og tjek indvendige konturer, afpilningsramme, weeding-linjer og knivløft.',
+      'Brug "Test Cut" (15×15 mm kvadrat + trekant) til hurtigt at tjekke knivdybde og Blade Offset.',
+      'Brug "Parkér" og fanen "Parkering" til at gemme færdige opgaver på Raspberry Pi’en for 1-klik genkørsel senere.',
     ],
     tips: [
-      'Overcut på 0.25–0.40 mm sikrer at alle lukkede bogstaver skæres helt igennem, så de er nemme at pille af.',
-      'Billeder (PNG/JPG) kan ikke skæres direkte på vinyl — brug "Spor → Vektor" (Image Trace) på billedet først!',
+      'Brug "Konvertér til ægte vektor-bogstaver (.ttf)" på tekst, og "Spor → Vektor" på billeder før skæring.',
+      'Brug "Reg. mærker" til Print & Cut og "Bane-deling" hvis et skilt er bredere end din folierulle.',
     ],
   },
   {

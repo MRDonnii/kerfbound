@@ -1230,3 +1230,259 @@ export function autoNestShapes(shapes: CadShape[], maxWidthMm: number, gapMm = 4
   }
   return out;
 }
+
+export interface VinylPreviewSegment {
+  from: Point;
+  to: Point;
+  cut: boolean;
+  kind: 'contour' | 'weed-box' | 'weed-line' | 'travel';
+}
+
+export interface VinylPreviewResult {
+  segments: VinylPreviewSegment[];
+  widthMm: number;
+  heightMm: number;
+  cutDistanceMm: number;
+  travelDistanceMm: number;
+  penLifts: number;
+  estimatedSeconds: number;
+}
+
+// Simulates the exact Megacut HPGL cutting sequence (copies, columns, mirror, inside-first, overcut, weeding box & lines)
+export function generateVinylPreview(
+  shapes: CadShape[],
+  config: {
+    copies: number;
+    columns: number;
+    spacing: number;
+    weed: number;
+    overcut: number;
+    insideFirst: boolean;
+    returnToOrigin: boolean;
+    mirrorX: boolean;
+    weedingLines?: boolean;
+    weedingVertical?: boolean;
+  }
+): VinylPreviewResult {
+  const filtered = shapes.filter((s) => !s.hidden && s.kind !== 'image');
+  const bounds = getSelectionBounds(filtered);
+  if (!bounds) {
+    return {
+      segments: [],
+      widthMm: 100,
+      heightMm: 100,
+      cutDistanceMm: 0,
+      travelDistanceMm: 0,
+      penLifts: 0,
+      estimatedSeconds: 0,
+    };
+  }
+
+  // Extract base polylines normalized to (0,0)
+  let basePolys: { points: Point[]; closed: boolean; area: number }[] = [];
+  for (const s of filtered) {
+    for (const poly of shapeToPolylines(s)) {
+      if (poly.points.length < 2) continue;
+      const pts = poly.points.map((p) => ({
+        x: config.mirrorX ? bounds.maxX - p.x : p.x - bounds.minX,
+        y: p.y - bounds.minY,
+      }));
+      basePolys.push({ points: pts, closed: poly.closed, area: Math.abs(signedArea(pts)) });
+    }
+  }
+
+  if (config.insideFirst) {
+    basePolys.sort((a, b) => a.area - b.area);
+  }
+
+  const cols = Math.max(1, config.columns);
+  const copies = Math.max(1, config.copies);
+  const rows = Math.ceil(copies / cols);
+  const weed = Math.max(0, config.weed);
+  const spacing = Math.max(0, config.spacing);
+  const totalW = cols * bounds.width + Math.max(0, cols - 1) * spacing + weed * 2;
+  const totalH = rows * bounds.height + Math.max(0, rows - 1) * spacing + weed * 2;
+
+  const segments: VinylPreviewSegment[] = [];
+  let cur: Point = { x: 0, y: 0 };
+  let cutDist = 0;
+  let travelDist = 0;
+  let penLifts = 0;
+
+  const moveTravel = (to: Point) => {
+    const d = Math.hypot(to.x - cur.x, to.y - cur.y);
+    if (d > 0.05) {
+      segments.push({ from: { ...cur }, to: { ...to }, cut: false, kind: 'travel' });
+      travelDist += d;
+      penLifts++;
+    }
+    cur = { ...to };
+  };
+
+  const cutLine = (to: Point, kind: 'contour' | 'weed-box' | 'weed-line') => {
+    const d = Math.hypot(to.x - cur.x, to.y - cur.y);
+    if (d > 0.01) {
+      segments.push({ from: { ...cur }, to: { ...to }, cut: true, kind });
+      cutDist += d;
+    }
+    cur = { ...to };
+  };
+
+  // Cut all copies
+  for (let i = 0; i < copies; i++) {
+    const c = i % cols;
+    const r = Math.floor(i / cols);
+    const ox = weed + c * (bounds.width + spacing);
+    const oy = weed + r * (bounds.height + spacing);
+
+    for (const poly of basePolys) {
+      const first = { x: ox + poly.points[0].x, y: oy + poly.points[0].y };
+      moveTravel(first);
+      for (let k = 1; k < poly.points.length; k++) {
+        cutLine({ x: ox + poly.points[k].x, y: oy + poly.points[k].y }, 'contour');
+      }
+      if (poly.closed) {
+        cutLine(first, 'contour');
+        // Simulate blade overcut along first segment
+        if (config.overcut > 0.02 && poly.points.length >= 2) {
+          const p1 = { x: ox + poly.points[1].x, y: oy + poly.points[1].y };
+          const segLen = Math.hypot(p1.x - first.x, p1.y - first.y);
+          if (segLen > 0.05) {
+            const t = Math.min(0.5, config.overcut / segLen);
+            cutLine(
+              { x: first.x + (p1.x - first.x) * t, y: first.y + (p1.y - first.y) * t },
+              'contour'
+            );
+          }
+        }
+      }
+    }
+  }
+
+  // Power-Weeding helper lines
+  if (config.weedingLines && totalH > 30) {
+    const yMid = totalH / 2;
+    moveTravel({ x: 0, y: yMid });
+    cutLine({ x: totalW, y: yMid }, 'weed-line');
+  }
+  if (config.weedingVertical && totalW > 30) {
+    const xMid = totalW / 2;
+    moveTravel({ x: xMid, y: 0 });
+    cutLine({ x: xMid, y: totalH }, 'weed-line');
+  }
+
+  // Outer weeding box
+  if (weed > 0) {
+    moveTravel({ x: 0, y: 0 });
+    cutLine({ x: totalW, y: 0 }, 'weed-box');
+    cutLine({ x: totalW, y: totalH }, 'weed-box');
+    cutLine({ x: 0, y: totalH }, 'weed-box');
+    cutLine({ x: 0, y: 0 }, 'weed-box');
+  }
+
+  if (config.returnToOrigin) {
+    moveTravel({ x: 0, y: 0 });
+  }
+
+  // Typical Megacut speed ~120 mm/s cutting, ~250 mm/s travel, 0.18s per pen lift
+  const estimatedSeconds = cutDist / 120 + travelDist / 250 + penLifts * 0.18;
+
+  return {
+    segments,
+    widthMm: totalW,
+    heightMm: totalH,
+    cutDistanceMm: cutDist,
+    travelDistanceMm: travelDist,
+    penLifts,
+    estimatedSeconds,
+  };
+}
+
+// Print & Cut registration corner marks (4 L-shaped marks around selection)
+export function generateRegistrationMarks(bounds: Bounds, layerId: number): PathShape[] {
+  const pad = 8;
+  const arm = 10;
+  const x0 = bounds.minX - pad;
+  const y0 = bounds.minY - pad;
+  const x1 = bounds.maxX + pad;
+  const y1 = bounds.maxY + pad;
+  const gid = uid();
+  const corners: [string, Point[]][] = [
+    ['Reg. mærke NV', [{ x: x0, y: y0 + arm }, { x: x0, y: y0 }, { x: x0 + arm, y: y0 }]],
+    ['Reg. mærke NØ', [{ x: x1 - arm, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y0 + arm }]],
+    ['Reg. mærke SØ', [{ x: x1, y: y1 - arm }, { x: x1, y: y1 }, { x: x1 - arm, y: y1 }]],
+    ['Reg. mærke SV', [{ x: x0 + arm, y: y1 }, { x: x0, y: y1 }, { x: x0, y: y1 - arm }]],
+  ];
+  return corners.map(([name, points]) => ({
+    id: uid(),
+    name,
+    kind: 'path',
+    layerId,
+    groupId: gid,
+    rotation: 0,
+    points,
+    closed: false,
+  }));
+}
+
+// Distribute 3+ selected shapes evenly horizontally or vertically
+export function distributeShapes(
+  shapes: CadShape[],
+  selectedIds: string[],
+  axis: 'h' | 'v'
+): CadShape[] {
+  const sel = shapes
+    .filter((s) => selectedIds.includes(s.id))
+    .map((s) => ({ s, b: getShapeBounds(s) }));
+  if (sel.length < 3) return shapes;
+  sel.sort((a, b) => (axis === 'h' ? a.b.minX - b.b.minX : a.b.minY - b.b.minY));
+
+  const first = sel[0].b;
+  const last = sel[sel.length - 1].b;
+  const span =
+    axis === 'h'
+      ? last.minX - first.minX
+      : last.minY - first.minY;
+  const step = span / (sel.length - 1);
+
+  const offsets = new Map<string, { dx: number; dy: number }>();
+  sel.forEach((item, idx) => {
+    if (idx === 0 || idx === sel.length - 1) return;
+    if (axis === 'h') {
+      offsets.set(item.s.id, { dx: first.minX + idx * step - item.b.minX, dy: 0 });
+    } else {
+      offsets.set(item.s.id, { dx: 0, dy: first.minY + idx * step - item.b.minY });
+    }
+  });
+
+  return shapes.map((s) => {
+    const off = offsets.get(s.id);
+    return off ? moveShape(s, off.dx, off.dy) : s;
+  });
+}
+
+// Tiling helper: adds tile cut-boundary guide lines when design exceeds rollWidthMm
+export function generateTileGuides(bounds: Bounds, rollWidthMm: number, overlapMm = 10, layerId = 30): PathShape[] {
+  const effective = Math.max(20, rollWidthMm - overlapMm);
+  if (bounds.width <= rollWidthMm) return [];
+  const tiles = Math.ceil(bounds.width / effective);
+  const gid = uid();
+  const guides: PathShape[] = [];
+  for (let t = 1; t < tiles; t++) {
+    const x = bounds.minX + t * effective;
+    guides.push({
+      id: uid(),
+      name: `Bane-deling ${t} (${overlapMm} mm overlap)`,
+      kind: 'path',
+      layerId,
+      groupId: gid,
+      rotation: 0,
+      points: [
+        { x, y: bounds.minY - 5 },
+        { x, y: bounds.maxY + 5 },
+      ],
+      closed: false,
+    });
+  }
+  return guides;
+}

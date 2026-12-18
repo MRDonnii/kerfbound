@@ -4,8 +4,10 @@ import {
   AlignCenterVertical,
   AlignEndHorizontal,
   AlignEndVertical,
+  AlignHorizontalSpaceAround,
   AlignStartHorizontal,
   AlignStartVertical,
+  AlignVerticalSpaceAround,
   Copy,
   FlipHorizontal2,
   FlipVertical2,
@@ -34,6 +36,7 @@ interface Props {
   onUpdateRotation: (deg: number) => void;
   onMirror: (axis: 'h' | 'v') => void;
   onAlign: (dir: 'left' | 'cx' | 'right' | 'top' | 'cy' | 'bottom') => void;
+  onDistribute: (axis: 'h' | 'v') => void;
   onOffset: () => void;
   onWeld: () => void;
   onGroup: () => void;
@@ -60,6 +63,7 @@ export const TransformBar: React.FC<Props> = ({
   onUpdateRotation,
   onMirror,
   onAlign,
+  onDistribute,
   onOffset,
   onWeld,
   onGroup,
@@ -176,6 +180,12 @@ export const TransformBar: React.FC<Props> = ({
       </button>
       <button className="btn btn-icon btn-ghost" disabled={!hasSel} onClick={() => onAlign('bottom')} title="Justér bund">
         <AlignEndHorizontal size={14} />
+      </button>
+      <button className="btn btn-icon btn-ghost" disabled={selectionCount < 3} onClick={() => onDistribute('h')} title="Fordel jævnt vandret (3+ valgt)">
+        <AlignHorizontalSpaceAround size={14} />
+      </button>
+      <button className="btn btn-icon btn-ghost" disabled={selectionCount < 3} onClick={() => onDistribute('v')} title="Fordel jævnt lodret (3+ valgt)">
+        <AlignVerticalSpaceAround size={14} />
       </button>
 
       <div className="tb-sep" />

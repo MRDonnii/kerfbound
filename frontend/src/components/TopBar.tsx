@@ -183,11 +183,16 @@ export const TopBar: React.FC<Props> = ({
             <button className="btn" onClick={onExportGcode} title="Download GRBL G-code">
               <Download size={14} /> G-code
             </button>
-            <button className="btn btn-primary" onClick={onOpenPreview} title="Forhåndsvisning & simulering">
-              <Play size={14} /> Forhåndsvis
-            </button>
           </>
         )}
+
+        <button
+          className="btn btn-primary"
+          onClick={onOpenPreview}
+          title={mode === 'laser' ? 'Forhåndsvisning & laser-simulering' : 'Forhåndsvisning & vinyl-skæresimulering'}
+        >
+          <Play size={14} /> Forhåndsvis
+        </button>
 
         <button
           className="btn"

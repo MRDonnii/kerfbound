@@ -23,6 +23,9 @@ interface Props {
   onUpdate: (patch: Partial<VinylConfig>) => void;
   onAutoNest: () => void;
   onTestCut: () => void;
+  onOpenPreview: () => void;
+  onAddRegMarks: () => void;
+  onAddTileGuides: () => void;
   onParkJob: () => void;
   onLoadParkedJob: (job: ParkedVinylJob) => void;
   onDeleteParkedJob: (id: string) => void;
@@ -44,6 +47,9 @@ export const VinylPanel: React.FC<Props> = ({
   onUpdate,
   onAutoNest,
   onTestCut,
+  onOpenPreview,
+  onAddRegMarks,
+  onAddTileGuides,
   onParkJob,
   onLoadParkedJob,
   onDeleteParkedJob,
@@ -191,6 +197,34 @@ export const VinylPanel: React.FC<Props> = ({
                 <Crosshair size={13} /> Test Cut
               </button>
             </div>
+            <div className="row">
+              <button
+                className="btn"
+                style={{ flex: 1, fontSize: 11 }}
+                disabled={activeShapes.length === 0}
+                onClick={onAddRegMarks}
+                title="Indsæt 4 Print & Cut hjørne-registreringsmærker"
+              >
+                Reg. mærker
+              </button>
+              <button
+                className="btn"
+                style={{ flex: 1, fontSize: 11 }}
+                disabled={activeShapes.length === 0}
+                onClick={onAddTileGuides}
+                title="Opdel kæmpeskilte bredere end folierullen i overlappende baner"
+              >
+                Bane-deling
+              </button>
+            </div>
+            <button
+              className="btn btn-primary"
+              disabled={activeShapes.length === 0}
+              onClick={onOpenPreview}
+              title="Se live animation af hvordan Megacut skærer hele sekvensen"
+            >
+              <Play size={13} /> Forhåndsvis skæring (simulering)
+            </button>
           </div>
 
           <div className="card">

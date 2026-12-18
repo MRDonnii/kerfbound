@@ -1,8 +1,71 @@
-import React, { useState } from 'react';
-import { BookOpen, Check, Plus, Trash2 } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { BookOpen, Check, Download, Plus, Trash2, Upload } from 'lucide-react';
 import { LayerMode, MaterialPreset } from '../types';
 import { uid } from '../geometry';
 import { InfoButton } from './HelpModal';
+
+function parseLightBurnClb(xmlText: string): MaterialPreset[] {
+  const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+  const out: MaterialPreset[] = [];
+  doc.querySelectorAll('Material').forEach((matEl) => {
+    const material = matEl.getAttribute('name') || 'Materiale';
+    matEl.querySelectorAll('Entry').forEach((entryEl) => {
+      const thickness = entryEl.getAttribute('Thickness') || '';
+      const desc = entryEl.getAttribute('Desc') || 'Standard';
+      const cut = entryEl.querySelector('CutSetting');
+      if (!cut) return;
+      const type = (cut.getAttribute('type') || 'Cut').toLowerCase();
+      const mode: LayerMode = type === 'scan' ? 'fill' : type === 'image' ? 'image' : 'line';
+      const val = (tag: string, def: number) => {
+        const el = cut.querySelector(tag);
+        const raw = el?.getAttribute('Value');
+        return raw !== null && raw !== undefined ? parseFloat(raw) || def : def;
+      };
+      // LightBurn stores speed in mm/s -> convert to mm/min
+      const speedMmS = val('speed', 10);
+      const speed = Math.round(speedMmS > 200 ? speedMmS : speedMmS * 60);
+      const power = Math.round(val('maxPower', 50));
+      const passes = Math.max(1, Math.round(val('numPasses', 1)));
+      const lineInterval = val('interval', 0.15);
+      const airAssist = val('airAssist', 1) !== 0;
+      out.push({
+        id: uid(),
+        material,
+        thickness: thickness ? `${thickness} mm` : 'Standard',
+        operation: desc,
+        mode,
+        speed,
+        power,
+        passes,
+        lineInterval,
+        airAssist,
+      });
+    });
+  });
+  return out;
+}
+
+function exportLightBurnClb(materials: MaterialPreset[]): string {
+  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  const entries = materials
+    .map((m) => {
+      const type = m.mode === 'fill' || m.mode === 'offset-fill' ? 'Scan' : m.mode === 'image' ? 'Image' : 'Cut';
+      const speedMmS = (m.speed / 60).toFixed(2);
+      return `  <Material name="${esc(m.material)}">
+    <Entry Thickness="${esc(m.thickness.replace(/\s*mm/i, ''))}" Desc="${esc(m.operation)}">
+      <CutSetting type="${type}">
+        <speed Value="${speedMmS}"/>
+        <maxPower Value="${m.power}"/>
+        <numPasses Value="${m.passes}"/>
+        <interval Value="${m.lineInterval}"/>
+        <airAssist Value="${m.airAssist ? 1 : 0}"/>
+      </CutSetting>
+    </Entry>
+  </Material>`;
+    })
+    .join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<LightBurnLibrary>\n${entries}\n</LightBurnLibrary>\n`;
+}
 
 interface Props {
   materials: MaterialPreset[];
@@ -21,6 +84,7 @@ export const LibraryPanel: React.FC<Props> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [adding, setAdding] = useState(false);
+  const clbInputRef = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<Omit<MaterialPreset, 'id'>>({
     material: '',
     thickness: '3 mm',
@@ -54,9 +118,47 @@ export const LibraryPanel: React.FC<Props> = ({
             <BookOpen size={13} /> Materialebibliotek
             <InfoButton topicId="material-library" onOpenHelp={onOpenHelp} />
           </span>
-          <button className="btn btn-primary" style={{ padding: '3px 8px', fontSize: 11 }} onClick={() => setAdding(!adding)}>
-            <Plus size={12} /> Ny profil
-          </button>
+          <div className="row">
+            <button
+              className="btn btn-icon btn-ghost"
+              onClick={() => clbInputRef.current?.click()}
+              title="Importér LightBurn .clb bibliotek"
+            >
+              <Upload size={12} />
+            </button>
+            <button
+              className="btn btn-icon btn-ghost"
+              onClick={() => {
+                const blob = new Blob([exportLightBurnClb(materials)], { type: 'application/xml' });
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(blob);
+                a.download = 'kerfbound-materials.clb';
+                a.click();
+                URL.revokeObjectURL(a.href);
+              }}
+              title="Eksportér som LightBurn .clb"
+            >
+              <Download size={12} />
+            </button>
+            <button className="btn btn-primary" style={{ padding: '3px 8px', fontSize: 11 }} onClick={() => setAdding(!adding)}>
+              <Plus size={12} /> Ny
+            </button>
+          </div>
+          <input
+            ref={clbInputRef}
+            type="file"
+            accept=".clb,.xml"
+            hidden
+            onChange={async (e) => {
+              const f = e.target.files?.[0];
+              if (!f) return;
+              const imported = parseLightBurnClb(await f.text());
+              if (imported.length > 0) {
+                onSaveMaterials([...materials, ...imported]);
+              }
+              e.target.value = '';
+            }}
+          />
         </div>
 
         <input
