@@ -96,7 +96,7 @@ export const GeneratorsModal: React.FC<Props> = ({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card" style={{ width: 'min(620px, 95vw)' }} onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card" style={{ width: 'min(820px, 96vw)' }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <span className="row">
             <Sparkles size={16} color="var(--accent)" />
