@@ -76,6 +76,8 @@ import { CanvasContextMenu, ContextMenuState } from './components/CanvasContextM
 import { OutlinerPanel } from './components/OutlinerPanel';
 import { MobileRemoteView } from './components/MobileRemoteView';
 import { PricingModal } from './components/PricingModal';
+import { ShortcutsModal } from './components/ShortcutsModal';
+import { TemplatesModal } from './components/TemplatesModal';
 
 type RightTab = 'layers' | 'laser' | 'library' | 'camera' | 'console';
 
@@ -162,6 +164,8 @@ export const App: React.FC = () => {
   const [networkOpen, setNetworkOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pricingOpen, setPricingOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
   const [remoteMode, setRemoteMode] = useState<boolean>(() => window.innerWidth < 820);
   const [generatorsOpen, setGeneratorsOpen] = useState(false);
   const [traceTarget, setTraceTarget] = useState<ImageShape | null>(null);
@@ -288,6 +292,14 @@ export const App: React.FC = () => {
         e.preventDefault();
         openHelp();
         return;
+      }
+      if (e.key === '?') {
+        const tag = (e.target as HTMLElement)?.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+          e.preventDefault();
+          setShortcutsOpen((v) => !v);
+          return;
+        }
       }
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -1123,11 +1135,7 @@ export const App: React.FC = () => {
         mode={mode}
         onModeChange={setMode}
         projectName={projectName}
-        onNewProject={() => {
-          commitShapes([]);
-          setSelectedIds([]);
-          setProjectName('Unavngivet projekt');
-        }}
+        onNewProject={() => setTemplatesOpen(true)}
         onOpenProject={handleOpenProject}
         onSaveProject={handleSaveProject}
         onImportSvg={handleImportSvg}
@@ -1155,6 +1163,7 @@ export const App: React.FC = () => {
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenPricing={() => setPricingOpen(true)}
         onOpenRemote={() => setRemoteMode(true)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
         onOpenHelp={openHelp}
         version={version}
       />
@@ -1359,6 +1368,13 @@ export const App: React.FC = () => {
                       withBusy(async () => {
                         setLaser(await api.realtimeLaser(action));
                         notify(`GRBL: ${action}`);
+                      })
+                    }
+                    onUnlock={() =>
+                      withBusy(async () => {
+                        const resp = await api.consoleLaser('$X');
+                        setLaser(resp.laser);
+                        notify('GRBL Alarm låst op ($X)');
                       })
                     }
                     onToggleTool={(name, on) =>
@@ -1667,6 +1683,22 @@ export const App: React.FC = () => {
           bounds={getSelectionBounds(shapes)}
           estimatedSeconds={mode === 'laser' ? gcodeResult.estimatedSeconds : generateVinylPreview(shapes, vinylConfig).estimatedSeconds}
           onClose={() => setPricingOpen(false)}
+        />
+      )}
+
+      {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
+
+      {templatesOpen && (
+        <TemplatesModal
+          mode={mode}
+          onSelect={(name, nextShapes) => {
+            setProjectName(name);
+            commitShapes(nextShapes);
+            setSelectedIds([]);
+            setZoomFitNonce((n) => n + 1);
+            notify(nextShapes.length ? `Åbnede skabelon: ${name}` : 'Startede nyt tomt projekt');
+          }}
+          onClose={() => setTemplatesOpen(false)}
         />
       )}
 

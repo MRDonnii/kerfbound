@@ -32,6 +32,7 @@ interface Props {
   onGotoMachinePos: (x: number, y: number) => void;
   onFire: (on: boolean, power: number) => void;
   onRealtime: (action: 'pause' | 'resume' | 'reset') => void;
+  onUnlock: () => void;
   onToggleTool: (name: 'exhaust' | 'air', on: boolean) => void;
   onRunJob: () => void;
   onFrame: (firePercent: number) => void;
@@ -54,6 +55,7 @@ export const LaserControlPanel: React.FC<Props> = ({
   onGotoMachinePos,
   onFire,
   onRealtime,
+  onUnlock,
   onToggleTool,
   onRunJob,
   onFrame,
@@ -131,6 +133,21 @@ export const LaserControlPanel: React.FC<Props> = ({
             <Square size={14} /> Stop
           </button>
         </div>
+
+        {laser?.position?.state?.toLowerCase().includes('alarm') && (
+          <button
+            className="btn"
+            style={{
+              borderColor: '#facc15',
+              color: '#fde047',
+              background: 'rgba(234, 179, 8, 0.14)',
+            }}
+            disabled={busy}
+            onClick={onUnlock}
+          >
+            <Zap size={13} /> Lås op fra Alarm ($X)
+          </button>
+        )}
 
         <div className="row">
           <button className="btn" style={{ flex: 1 }} disabled={busy} onClick={() => onFrame(0)} title="Kør ramme uden laser">

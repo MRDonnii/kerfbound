@@ -8,6 +8,7 @@ import {
   FolderOpen,
   HelpCircle,
   ImagePlus,
+  Keyboard,
   Network,
   Play,
   RefreshCw,
@@ -44,6 +45,7 @@ interface Props {
   onOpenSettings: () => void;
   onOpenPricing: () => void;
   onOpenRemote: () => void;
+  onOpenShortcuts: () => void;
   onOpenHelp: (topicId?: string) => void;
   version: string;
 }
@@ -72,6 +74,7 @@ export const TopBar: React.FC<Props> = ({
   onOpenSettings,
   onOpenPricing,
   onOpenRemote,
+  onOpenShortcuts,
   onOpenHelp,
   version,
 }) => {
@@ -255,6 +258,14 @@ export const TopBar: React.FC<Props> = ({
           title="Maskin- & GRBL-indstillinger"
         >
           <Settings size={15} />
+        </button>
+
+        <button
+          className="btn btn-icon btn-ghost"
+          onClick={onOpenShortcuts}
+          title="Tastaturgenveje (?)"
+        >
+          <Keyboard size={15} />
         </button>
 
         <button

@@ -177,6 +177,27 @@ export const VinylPanel: React.FC<Props> = ({
                 <strong>{sqm.toFixed(3)} m²</strong> (~{(sqm * pricePerSqm).toFixed(1)} kr)
               </span>
             </div>
+            <div className="row-between" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+              <span>Foliepris (kr/m²)</span>
+              <input
+                type="number"
+                min={0}
+                step={5}
+                value={pricePerSqm}
+                onChange={(e) => onUpdate({ foilPricePerSqm: Math.max(0, Number(e.target.value) || 0) })}
+                style={{
+                  width: 72,
+                  background: 'var(--bg-input)',
+                  border: '1px solid var(--border)',
+                  borderRadius: 4,
+                  padding: '2px 6px',
+                  color: 'var(--text)',
+                  fontFamily: 'var(--font-mono)',
+                  fontSize: 11,
+                  textAlign: 'right',
+                }}
+              />
+            </div>
             <div className="row">
               <button
                 className="btn"
