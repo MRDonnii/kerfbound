@@ -93,7 +93,7 @@ export const ProjectsModal: React.FC<Props> = ({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" style={{ maxWidth: 640 }} onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card" style={{ maxWidth: 640 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div className="row" style={{ fontWeight: 600 }}>
             <FolderOpen size={16} /> Projekt-bibliotek på Pi&apos;en ({items.length})

@@ -41,7 +41,7 @@ export const CommandPalette: React.FC<Props> = ({ items, onClose }) => {
   return (
     <div className="modal-backdrop" onClick={onClose} style={{ alignItems: 'flex-start', paddingTop: 90 }}>
       <div
-        className="modal"
+        className="modal-card"
         style={{ maxWidth: 540, width: '92vw', overflow: 'hidden' }}
         onClick={(e) => e.stopPropagation()}
       >

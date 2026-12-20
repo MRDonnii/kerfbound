@@ -1,7 +1,8 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Calculator,
   Camera,
+  ChevronDown,
   Download,
   FilePlus,
   Flame,
@@ -9,6 +10,8 @@ import {
   HelpCircle,
   ImagePlus,
   Keyboard,
+  Moon,
+  MoreHorizontal,
   Network,
   Play,
   RefreshCw,
@@ -19,7 +22,6 @@ import {
   Smartphone,
   Sparkles,
   Sun,
-  Moon,
   Upload,
 } from 'lucide-react';
 import { LaserView, MachineMode, MachineProfile, NetworkInfo, SystemStatus } from '../types';
@@ -98,12 +100,37 @@ export const TopBar: React.FC<Props> = ({
   const projectInputRef = useRef<HTMLInputElement>(null);
   const svgInputRef = useRef<HTMLInputElement>(null);
   const imgInputRef = useRef<HTMLInputElement>(null);
+  const menuHostRef = useRef<HTMLElement>(null);
+  const [openMenu, setOpenMenu] = useState<'file' | 'more' | null>(null);
 
   const laserConnected = Boolean(laser?.connected || vinyl?.laser_connected);
   const vinylConnected = Boolean(vinyl?.connected);
 
+  useEffect(() => {
+    if (!openMenu) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (menuHostRef.current && !menuHostRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenu(null);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [openMenu]);
+
+  const runMenuAction = (fn: () => void) => {
+    setOpenMenu(null);
+    fn();
+  };
+
   return (
-    <header className="topbar">
+    <header className="topbar" ref={menuHostRef}>
       <div className="topbar-left">
         <div className="brand">
           <img src="/logo.svg" alt="" width={22} height={22} />
@@ -135,7 +162,7 @@ export const TopBar: React.FC<Props> = ({
         <select
           value={machines.some((x) => x.id === activeMachineId) ? activeMachineId : (machines[0]?.id ?? '')}
           aria-label="Vælg aktiv maskinprofil"
-          title="Skift mellem dine gemte maskinprofiler (skifter automatisk ved ny genkendt laser)"
+          title="Skift mellem dine gemte maskinprofiler"
           onChange={(e) => {
             const m = machines.find((x) => x.id === e.target.value);
             if (m) onSelectMachine(m);
@@ -147,7 +174,8 @@ export const TopBar: React.FC<Props> = ({
             borderRadius: 6,
             padding: '5px 8px',
             fontSize: 12,
-            maxWidth: 195,
+            maxWidth: 165,
+            minWidth: 100,
           }}
         >
           {machines.map((m) => (
@@ -159,45 +187,68 @@ export const TopBar: React.FC<Props> = ({
 
         <div className="tb-sep" />
 
-        <button className="btn btn-ghost" onClick={onNewProject} title="Nyt projekt">
-          <FilePlus size={14} /> Ny
-        </button>
+        <div className="tb-menu">
+          <button
+            type="button"
+            className={`btn ${openMenu === 'file' ? 'btn-active' : 'btn-ghost'}`}
+            onClick={() => setOpenMenu((m) => (m === 'file' ? null : 'file'))}
+            aria-expanded={openMenu === 'file'}
+          >
+            Fil <ChevronDown size={13} />
+          </button>
+          {openMenu === 'file' && (
+            <div className="tb-menu-pop" role="menu">
+              <button type="button" className="tb-menu-item" onClick={() => runMenuAction(onNewProject)}>
+                <FilePlus size={14} /> Ny / Skabeloner
+              </button>
+              <button type="button" className="tb-menu-item" onClick={() => runMenuAction(() => projectInputRef.current?.click())}>
+                <FolderOpen size={14} /> Åbn projekt (.kerfbound)
+              </button>
+              <button type="button" className="tb-menu-item" onClick={() => runMenuAction(onSaveProject)}>
+                <Save size={14} /> Gem projekt (.kerfbound)
+              </button>
+              <button type="button" className="tb-menu-item" onClick={() => runMenuAction(onOpenPiProjects)}>
+                <FolderOpen size={14} /> Pi-bibliotek (PC &amp; iPad)
+              </button>
+              <div className="tb-menu-sep" />
+              <button type="button" className="tb-menu-item" onClick={() => runMenuAction(() => svgInputRef.current?.click())}>
+                <Upload size={14} /> Importér SVG / DXF / LightBurn / PLT
+              </button>
+              <button type="button" className="tb-menu-item" onClick={() => runMenuAction(() => imgInputRef.current?.click())}>
+                <ImagePlus size={14} /> Importér billede (PNG/JPG/WebP)
+              </button>
+              <div className="tb-menu-sep" />
+              <button type="button" className="tb-menu-item" onClick={() => runMenuAction(onExportSvg)}>
+                <Download size={14} /> Eksportér SVG
+              </button>
+              <button type="button" className="tb-menu-item" onClick={() => runMenuAction(onExportDxf)}>
+                <Download size={14} /> Eksportér DXF
+              </button>
+              {mode === 'laser' && (
+                <button type="button" className="tb-menu-item" onClick={() => runMenuAction(onExportGcode)}>
+                  <Download size={14} /> Eksportér G-code
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
         <button
+          type="button"
           className="btn btn-ghost"
-          onClick={() => projectInputRef.current?.click()}
-          title="Åbn .kerfbound projekt"
-        >
-          <FolderOpen size={14} /> Åbn
-        </button>
-        <button className="btn btn-ghost" onClick={onSaveProject} title="Gem projekt">
-          <Save size={14} /> Gem
-        </button>
-        <button className="btn btn-ghost" onClick={onOpenPiProjects} title="Åbn / Gem projekter centralt på Pi'en (PC & iPad)">
-          <FolderOpen size={14} /> Pi-bib.
-        </button>
-        <button className="btn btn-ghost" onClick={onOpenPreflight} title="Kør Pre-flight kvalitetstjek før start">
-          <ShieldCheck size={14} /> Tjek
-        </button>
-        <button
-          className="btn"
-          onClick={() => svgInputRef.current?.click()}
-          title="Importér SVG, DXF, LightBurn (.lbrn2/.lbrn), HPGL/PLT (.plt/.hpgl) eller G-code (.gcode/.nc)"
-        >
-          <Upload size={14} /> Importér
-        </button>
-        <button
-          className="btn"
-          onClick={() => imgInputRef.current?.click()}
-          title="Importér billede (PNG/JPG/WebP) til raster-gravering eller Image Trace"
-        >
-          <ImagePlus size={14} /> Billede
-        </button>
-        <button
-          className="btn"
           onClick={onOpenGenerators}
           title="Materialetest, Box Maker, Array-kopiering & Hurtigformer"
         >
           <Sparkles size={14} color="var(--accent)" /> Værktøjer
+        </button>
+
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={onOpenPreflight}
+          title="Kør Pre-flight kvalitetstjek før start"
+        >
+          <ShieldCheck size={14} /> Tjek
         </button>
 
         <input
@@ -236,41 +287,23 @@ export const TopBar: React.FC<Props> = ({
       </div>
 
       <div className="topbar-center">
-        <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>{projectName}</span>
+        <span
+          style={{
+            color: 'var(--text-muted)',
+            fontSize: 12,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+            maxWidth: 200,
+          }}
+        >
+          {projectName}
+        </span>
       </div>
 
       <div className="topbar-right">
-        <button className="btn btn-ghost" onClick={onExportSvg} title="Eksportér arbejdsflade som ren .svg">
-          <Download size={13} /> SVG
-        </button>
-        <button className="btn btn-ghost" onClick={onExportDxf} title="Eksportér arbejdsflade som CAD .dxf">
-          <Download size={13} /> DXF
-        </button>
-        {mode === 'laser' && (
-          <>
-            <button
-              className={`btn ${cameraOverlay ? 'btn-active' : ''}`}
-              onClick={onToggleCameraOverlay}
-              title="Vis kamera-baggrund på arbejdsfladen"
-            >
-              <Camera size={14} /> Kamera
-            </button>
-            {cameraOverlay && (
-              <button
-                className="btn btn-icon"
-                onClick={onRefreshCameraSnapshot}
-                title="Opdatér baggrund (tag frisk frosset snapshot)"
-              >
-                <RefreshCw size={14} />
-              </button>
-            )}
-            <button className="btn" onClick={onExportGcode} title="Download GRBL G-code">
-              <Download size={14} /> G-code
-            </button>
-          </>
-        )}
-
         <button
+          type="button"
           className="btn btn-primary"
           onClick={onOpenPreview}
           title={mode === 'laser' ? 'Forhåndsvisning & laser-simulering' : 'Forhåndsvisning & vinyl-skæresimulering'}
@@ -278,34 +311,54 @@ export const TopBar: React.FC<Props> = ({
           <Play size={14} /> Forhåndsvis
         </button>
 
-        <button
-          className="btn"
-          onClick={onOpenNetwork}
-          title="Netværksindstillinger (Fast IP / DHCP)"
-        >
-          <Network size={14} />
-          {network?.ip
-            ? `${network.method === 'manual' ? 'Fast' : 'DHCP'} · ${network.ip}`
-            : 'Netværk'}
-        </button>
+        <div className="tb-menu">
+          <button
+            type="button"
+            className={`btn ${openMenu === 'more' ? 'btn-active' : 'btn-ghost'}`}
+            onClick={() => setOpenMenu((m) => (m === 'more' ? null : 'more'))}
+            aria-expanded={openMenu === 'more'}
+            title="Kamera, prisberegner, mobil, netværk & hjælp"
+          >
+            <MoreHorizontal size={15} /> Mere <ChevronDown size={13} />
+          </button>
+          {openMenu === 'more' && (
+            <div className="tb-menu-pop tb-menu-pop-right" role="menu">
+              {mode === 'laser' && (
+                <>
+                  <button type="button" className="tb-menu-item" onClick={() => runMenuAction(onToggleCameraOverlay)}>
+                    <Camera size={14} /> {cameraOverlay ? 'Skjul kamera-baggrund' : 'Vis kamera-baggrund'}
+                  </button>
+                  {cameraOverlay && (
+                    <button type="button" className="tb-menu-item" onClick={() => runMenuAction(onRefreshCameraSnapshot)}>
+                      <RefreshCw size={14} /> Opdatér kamera-snapshot
+                    </button>
+                  )}
+                  <div className="tb-menu-sep" />
+                </>
+              )}
+              <button type="button" className="tb-menu-item" onClick={() => runMenuAction(onOpenPricing)}>
+                <Calculator size={14} /> Pris- &amp; Tilbudsberegner
+              </button>
+              <button type="button" className="tb-menu-item" onClick={() => runMenuAction(onOpenRemote)}>
+                <Smartphone size={14} /> Mobil- / iPad-fjernbetjening
+              </button>
+              <button type="button" className="tb-menu-item" onClick={() => runMenuAction(onOpenNetwork)}>
+                <Network size={14} />
+                Netværk {network?.ip ? `(${network.method === 'manual' ? 'Fast' : 'DHCP'} · ${network.ip})` : '(Fast IP / DHCP)'}
+              </button>
+              <div className="tb-menu-sep" />
+              <button type="button" className="tb-menu-item" onClick={() => runMenuAction(onOpenShortcuts)}>
+                <Keyboard size={14} /> Tastaturgenveje (?)
+              </button>
+              <button type="button" className="tb-menu-item" onClick={() => runMenuAction(() => onOpenHelp())}>
+                <HelpCircle size={14} /> Hjælp &amp; guide (F1)
+              </button>
+            </div>
+          )}
+        </div>
 
         <button
-          className="btn btn-icon btn-ghost"
-          onClick={onOpenPricing}
-          title="Pris- & Tilbudsberegner"
-        >
-          <Calculator size={15} />
-        </button>
-
-        <button
-          className="btn btn-icon btn-ghost"
-          onClick={onOpenRemote}
-          title="Skift til touch-optimeret Værksteds-fjernbetjening (mobil/tablet)"
-        >
-          <Smartphone size={15} />
-        </button>
-
-        <button
+          type="button"
           className="btn btn-icon btn-ghost"
           onClick={onToggleTheme}
           title={theme === 'dark' ? 'Skift til lyst høj-kontrast værkstedstema' : 'Skift til mørkt tema'}
@@ -313,46 +366,13 @@ export const TopBar: React.FC<Props> = ({
           {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
         </button>
         <button
+          type="button"
           className="btn btn-icon btn-ghost"
           onClick={onOpenSettings}
-          title="Maskin- & GRBL-indstillinger"
+          title="Maskin-, AI- & GRBL-indstillinger"
         >
           <Settings size={15} />
         </button>
-
-        <button
-          className="btn btn-icon btn-ghost"
-          onClick={onOpenShortcuts}
-          title="Tastaturgenveje (?)"
-        >
-          <Keyboard size={15} />
-        </button>
-
-        <button
-          className="btn btn-ghost"
-          onClick={() => onOpenHelp()}
-          title="Åbn søgbar guide & hjælp (F1)"
-        >
-          <HelpCircle size={15} /> Hjælp
-        </button>
-
-        <div className="status-pill" title={laser?.port || 'Laser USB'}>
-          <span
-            className={`status-dot ${
-              laser?.connected ? (laser.homed ? 'ok' : 'warn') : 'err'
-            }`}
-          />
-          <span>
-            Laser: {laser?.connected ? laser.position?.state || 'Klar' : 'Ikke tilsluttet'}
-          </span>
-        </div>
-
-        <div className="status-pill" title={vinyl?.port || 'Vinyl USB'}>
-          <span className={`status-dot ${vinyl?.connected ? 'ok' : vinyl?.simulate ? 'warn' : 'err'}`} />
-          <span>
-            Vinyl: {vinyl?.connected ? 'Klar' : vinyl?.simulate ? 'Simulering' : 'Ikke tilsluttet'}
-          </span>
-        </div>
       </div>
     </header>
   );

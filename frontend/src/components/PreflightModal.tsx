@@ -154,7 +154,7 @@ export const PreflightModal: React.FC<Props> = ({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card" style={{ maxWidth: 560 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <div className="row" style={{ fontWeight: 600 }}>
             <ShieldCheck size={16} color={hasErr ? '#f87171' : hasWarn ? '#fbbf24' : '#4ade80'} />
