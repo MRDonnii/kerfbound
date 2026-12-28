@@ -1,0 +1,227 @@
+/* Opstilling til forhåndsvisning, projekter, skabeloner, generatorer og billedsporing. */
+
+.cam-canvas-wrap {
+  position: relative;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  overflow: hidden;
+  background: var(--canvas);
+}
+
+.cam-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  max-height: 360px;
+}
+
+.cam-canvas-trace {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 10;
+  max-height: 360px;
+}
+
+.cam-canvas-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+  text-align: center;
+  background: color-mix(in srgb, var(--canvas) 84%, transparent);
+}
+
+.cam-playback {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cam-slider {
+  flex: 1 1 140px;
+  min-width: 90px;
+}
+
+.cam-speed {
+  flex: 0 0 82px;
+}
+
+.cam-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px 16px;
+  margin: 0;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.cam-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.cam-metric dt {
+  font-size: var(--fs-s);
+  color: var(--text-3);
+}
+
+.cam-metric dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.cam-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  font-size: var(--fs-s);
+  color: var(--text-2);
+}
+
+.cam-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cam-legend-line {
+  display: inline-block;
+  width: 14px;
+  height: 0;
+  border-top: 2px solid currentColor;
+}
+
+.cam-legend-dash {
+  display: inline-block;
+  width: 14px;
+  height: 0;
+  border-top: 2px dashed var(--text-3);
+}
+
+.cam-code {
+  width: 100%;
+  min-height: 150px;
+  max-height: 260px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: pre;
+  resize: vertical;
+}
+
+.cam-section-flush {
+  padding: 12px 0 4px;
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+}
+
+.cam-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.cam-search {
+  flex: 1 1 200px;
+  min-width: 160px;
+}
+
+.cam-mode-seg {
+  flex: 0 0 auto;
+  min-width: 196px;
+}
+
+.cam-scroll-list {
+  max-height: 320px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.cam-tabs-wrap {
+  flex-wrap: wrap;
+  overflow-x: visible;
+  row-gap: 2px;
+}
+
+.cam-check-icon {
+  display: inline-flex;
+  align-items: center;
+  padding-top: 2px;
+}
+
+.cam-check-text {
+  min-width: 0;
+}
+
+.cam-check-text small {
+  display: block;
+}
+
+.cam-template-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 10px;
+  border: 0;
+  border-radius: var(--r);
+  background: none;
+  text-align: left;
+}
+
+.cam-template-item:hover {
+  background: var(--hover);
+}
+
+.cam-template-item[aria-pressed='true'] {
+  background: var(--accent-soft);
+}
+
+.cam-meta-note {
+  font-size: var(--fs-s);
+  color: var(--text-3);
+}
+
+.cam-inline-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-s);
+  color: var(--text-2);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cam-textarea-mono {
+  font-family: var(--mono);
+  font-size: 12px;
+  min-height: 112px;
+}
+
+@media (max-width: 699px) {
+  .cam-playback {
+    flex-wrap: wrap;
+  }
+
+  .cam-slider {
+    flex: 1 1 100%;
+    order: 10;
+  }
+
+  .cam-mode-seg {
+    flex: 1 1 100%;
+  }
+}

@@ -1,11 +1,17 @@
+use crate::{
+    App,
+    curl::{self, Failure},
+    store::Store,
+    web::{ApiError, Json, blocking, error, invalid, storage},
+};
+use axum::{extract::State, http::StatusCode};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-use std::fs;
-use std::io::Write;
+use serde_json::{Value, json};
 use std::path::Path;
-use std::process::{Command, Stdio};
 
-const DEFAULT_OLLAMA_URL: &str = "http://10.0.0.10:11434";
+pub const FILE: &str = "ai.json";
+
+const DEFAULT_OLLAMA_URL: &str = "http://localhost:11434";
 const DEFAULT_OLLAMA_MODEL: &str = "qwen2.5:7b";
 const DEFAULT_OLLAMA_VISION_MODEL: &str = "qwen2.5vl:7b";
 const DEFAULT_GEMINI_MODEL: &str = "gemini-2.5-flash";
@@ -104,7 +110,7 @@ pub struct AiPublicConfig {
     pub has_custom_key: bool,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct AiConfigUpdate {
     pub enabled: Option<bool>,
     pub provider: Option<String>,
@@ -131,6 +137,8 @@ pub struct AiChatRequest {
     pub image_base64: Option<String>,
     pub image_mime: Option<String>,
     pub provider_override: Option<String>,
+    /// Ikke-gemte felter fra indstillingerne, så de kan prøves før gemning.
+    pub config: Option<AiConfigUpdate>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -148,12 +156,8 @@ pub struct AiModelsResponse {
     pub openai_models: Vec<String>,
 }
 
-pub fn load_config(data_dir: &Path) -> AiStoredConfig {
-    let path = data_dir.join("ai.json");
-    fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<AiStoredConfig>(&s).ok())
-        .unwrap_or_default()
+pub fn load_config(store: &Store) -> AiStoredConfig {
+    store.load(FILE, "AI-opsætningen").unwrap_or_default()
 }
 
 pub fn to_public(cfg: &AiStoredConfig) -> AiPublicConfig {
@@ -173,192 +177,154 @@ pub fn to_public(cfg: &AiStoredConfig) -> AiPublicConfig {
     }
 }
 
-pub fn save_config(data_dir: &Path, upd: AiConfigUpdate) -> Result<AiPublicConfig, String> {
-    let mut cfg = load_config(data_dir);
+fn set_text(target: &mut String, value: Option<String>) {
+    if let Some(value) = value
+        && !value.trim().is_empty()
+    {
+        *target = value.trim().to_string();
+    }
+}
+
+fn set_key(target: &mut String, key: Option<String>, clear: Option<bool>) {
+    if clear == Some(true) {
+        target.clear();
+    } else {
+        set_text(target, key);
+    }
+}
+
+fn base_url(raw: &str) -> Result<String, String> {
+    let url = raw.trim().trim_end_matches('/');
+    curl::check_url(url)?;
+    if url.contains(['#', '?']) {
+        return Err("Serveradressen må ikke indeholde »?« eller »#«.".into());
+    }
+    Ok(url.to_string())
+}
+
+/// En gemt nøgle følger kun den adresse, den blev gemt til: ændres adressen,
+/// skal nøglen skrives igen.
+pub fn apply_update(cfg: &mut AiStoredConfig, upd: AiConfigUpdate) -> Result<(), String> {
     if let Some(v) = upd.enabled {
         cfg.enabled = v;
     }
     if let Some(v) = upd.provider {
-        if matches!(v.as_str(), "ollama" | "gemini" | "openai" | "custom") {
-            cfg.provider = v;
+        if !matches!(v.as_str(), "ollama" | "gemini" | "openai" | "custom") {
+            return Err("Ukendt AI-udbyder.".into());
         }
+        cfg.provider = v;
     }
     if let Some(v) = upd.ollama_url {
-        let trimmed = v.trim().trim_end_matches('/').to_string();
-        if !trimmed.is_empty() {
-            cfg.ollama_url = trimmed;
-        }
-    }
-    if let Some(v) = upd.ollama_model {
-        let t = v.trim().to_string();
-        if !t.is_empty() {
-            cfg.ollama_model = t;
-        }
-    }
-    if let Some(v) = upd.ollama_vision_model {
-        let t = v.trim().to_string();
-        if !t.is_empty() {
-            cfg.ollama_vision_model = t;
-        }
-    }
-    if let Some(v) = upd.gemini_model {
-        let t = v.trim().to_string();
-        if !t.is_empty() {
-            cfg.gemini_model = t;
-        }
-    }
-    if upd.clear_gemini_key.unwrap_or(false) {
-        cfg.gemini_key.clear();
-    } else if let Some(k) = upd.gemini_key {
-        let t = k.trim();
-        if !t.is_empty() {
-            cfg.gemini_key = t.to_string();
-        }
-    }
-    if let Some(v) = upd.openai_model {
-        let t = v.trim().to_string();
-        if !t.is_empty() {
-            cfg.openai_model = t;
-        }
-    }
-    if upd.clear_openai_key.unwrap_or(false) {
-        cfg.openai_key.clear();
-    } else if let Some(k) = upd.openai_key {
-        let t = k.trim();
-        if !t.is_empty() {
-            cfg.openai_key = t.to_string();
-        }
+        cfg.ollama_url = base_url(&v)?;
     }
     if let Some(v) = upd.custom_url {
-        cfg.custom_url = v.trim().trim_end_matches('/').to_string();
+        let url = if v.trim().is_empty() {
+            String::new()
+        } else {
+            base_url(&v)?
+        };
+        if url != cfg.custom_url {
+            cfg.custom_key.clear();
+            cfg.custom_url = url;
+        }
     }
+    if let Some(model) = &upd.gemini_model
+        && !model
+            .trim()
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-._".contains(c))
+    {
+        return Err("Gemini-modellens navn må kun indeholde bogstaver, tal, punktum og bindestreg.".into());
+    }
+    set_text(&mut cfg.ollama_model, upd.ollama_model);
+    set_text(&mut cfg.ollama_vision_model, upd.ollama_vision_model);
+    set_text(&mut cfg.gemini_model, upd.gemini_model);
+    set_text(&mut cfg.openai_model, upd.openai_model);
     if let Some(v) = upd.custom_model {
         cfg.custom_model = v.trim().to_string();
     }
-    if upd.clear_custom_key.unwrap_or(false) {
-        cfg.custom_key.clear();
-    } else if let Some(k) = upd.custom_key {
-        let t = k.trim();
-        if !t.is_empty() {
-            cfg.custom_key = t.to_string();
-        }
-    }
-
-    let path = data_dir.join("ai.json");
-    let text = serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
-    fs::write(&path, text).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
-    }
-    Ok(to_public(&cfg))
+    set_key(&mut cfg.gemini_key, upd.gemini_key, upd.clear_gemini_key);
+    set_key(&mut cfg.openai_key, upd.openai_key, upd.clear_openai_key);
+    set_key(&mut cfg.custom_key, upd.custom_key, upd.clear_custom_key);
+    Ok(())
 }
 
-fn curl_post_json(url: &str, headers: &[String], body: &Value, timeout_secs: u64) -> Result<Value, String> {
-    let payload = serde_json::to_vec(body).map_err(|e| e.to_string())?;
-    let mut cmd = Command::new("curl");
-    cmd.args([
-        "-sS",
-        "--max-time",
-        &timeout_secs.to_string(),
-        "-X",
-        "POST",
-        "-H",
-        "Content-Type: application/json",
-        "--data-binary",
-        "@-",
-        "-w",
-        "\n%{http_code}",
-    ]);
-    for h in headers {
-        cmd.arg("-H").arg(h);
-    }
-    cmd.arg(url)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    let mut child = cmd.spawn().map_err(|e| format!("Kunne ikke starte curl: {e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(&payload).map_err(|e| format!("Kunne ikke sende data: {e}"))?;
-    }
-    let output = child.wait_with_output().map_err(|e| format!("curl fejlede: {e}"))?;
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(if err.is_empty() {
-            "Ingen forbindelse til AI-serveren".to_string()
-        } else {
-            err
-        });
-    }
-    let raw = String::from_utf8_lossy(&output.stdout).to_string();
-    let (body_str, code_str) = match raw.rsplit_once('\n') {
-        Some((b, c)) => (b, c.trim()),
-        None => (raw.as_str(), "200"),
+fn explain(status: u16) -> String {
+    let reason = match status {
+        401 | 403 => "Nøglen blev afvist. Skriv den igen under Indstillinger → AI.",
+        404 => "Modellen eller adressen findes ikke. Kontrollér begge dele.",
+        413 => "Billedet eller teksten er for stor.",
+        429 => "Der er brugt for mange forespørgsler. Prøv igen om lidt.",
+        500..=599 => "AI-serveren har selv en fejl. Prøv igen senere.",
+        _ => "AI-serveren afviste forespørgslen.",
     };
-    let status: u16 = code_str.parse().unwrap_or(500);
-    let parsed: Value = serde_json::from_str(body_str)
-        .unwrap_or_else(|_| json!({ "raw": body_str }));
-    if status >= 400 {
-        let msg = parsed
-            .pointer("/error/message")
-            .or_else(|| parsed.get("error"))
-            .and_then(|v| v.as_str())
-            .unwrap_or(body_str);
-        return Err(format!("HTTP {status}: {}", msg.chars().take(240).collect::<String>()));
-    }
-    Ok(parsed)
+    format!("{reason} (fejl {status})")
 }
 
-pub fn list_models(data_dir: &Path) -> AiModelsResponse {
-    let cfg = load_config(data_dir);
-    let url = format!("{}/api/tags", cfg.ollama_url.trim_end_matches('/'));
-    let mut ollama_models = Vec::new();
-    let mut ollama_reachable = false;
-
-    if let Ok(out) = Command::new("curl")
-        .args(["-sS", "--max-time", "3", &url])
-        .output()
-    {
-        if out.status.success() {
-            if let Ok(val) = serde_json::from_slice::<Value>(&out.stdout) {
-                ollama_reachable = true;
-                if let Some(arr) = val.get("models").and_then(|m| m.as_array()) {
-                    for item in arr {
-                        if let Some(name) = item.get("name").and_then(|n| n.as_str()) {
-                            ollama_models.push(name.to_string());
-                        }
-                    }
-                }
-            }
+fn call(
+    url: &str,
+    headers: &[String],
+    body: Option<&Value>,
+    timeout_secs: u64,
+    scratch: &Path,
+) -> Result<Value, String> {
+    let body = body
+        .map(serde_json::to_vec)
+        .transpose()
+        .map_err(|_| "Spørgsmålet kunne ikke sendes.".to_string())?;
+    let request = curl::Request {
+        url,
+        headers,
+        body: body.as_deref(),
+        timeout_secs,
+    };
+    let (status, reply) = curl::send(&request, scratch).map_err(|failure| match failure {
+        Failure::Unreachable => {
+            "Der er ingen forbindelse til AI-serveren. Kontrollér adressen, og at den kører."
         }
+        Failure::TooSlow => "AI-serveren svarede ikke i tide. Prøv igen.",
+        Failure::Other => "AI-serveren kunne ikke kontaktes.",
+    })?;
+    if status >= 300 {
+        return Err(explain(status));
     }
+    serde_json::from_slice(&reply)
+        .map_err(|_| "Adressen svarede ikke som en AI-server. Kontrollér den.".into())
+}
 
+pub fn list_models(store: &Store, scratch: &Path) -> AiModelsResponse {
+    let cfg = load_config(store);
+    let url = format!("{}/api/tags", cfg.ollama_url.trim_end_matches('/'));
+    let reply = call(&url, &[], None, 3, scratch).ok();
+    let ollama_models = reply
+        .as_ref()
+        .and_then(|value| value.get("models"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item.get("name").and_then(Value::as_str))
+        .map(str::to_string)
+        .collect();
+    let names = |list: [&str; 3]| list.map(str::to_string).to_vec();
     AiModelsResponse {
-        ollama_reachable,
+        ollama_reachable: reply.is_some(),
         ollama_models,
-        gemini_models: vec![
-            "gemini-2.5-flash".to_string(),
-            "gemini-2.5-pro".to_string(),
-            "gemini-2.0-flash".to_string(),
-        ],
-        openai_models: vec![
-            "gpt-4o-mini".to_string(),
-            "gpt-4o".to_string(),
-            "gpt-4.1-mini".to_string(),
-        ],
+        gemini_models: names(["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]),
+        openai_models: names(["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini"]),
     }
 }
 
-pub fn chat(data_dir: &Path, req: AiChatRequest) -> Result<AiChatResponse, String> {
-    let cfg = load_config(data_dir);
+pub fn chat(store: &Store, scratch: &Path, req: AiChatRequest) -> Result<AiChatResponse, String> {
+    let mut cfg = load_config(store);
+    if let Some(unsaved) = req.config.clone() {
+        apply_update(&mut cfg, unsaved)?;
+    }
     if !cfg.enabled {
-        return Err("AI er slået fra i Indstillinger → AI".to_string());
+        return Err("AI er slået fra i Indstillinger → AI.".to_string());
     }
     let prompt = req.prompt.trim();
     if prompt.is_empty() {
-        return Err("Skriv et spørgsmål først".to_string());
+        return Err("Skriv et spørgsmål først.".to_string());
     }
     let provider = req
         .provider_override
@@ -415,7 +381,7 @@ pub fn chat(data_dir: &Path, req: AiChatRequest) -> Result<AiChatResponse, Strin
                     user_msg,
                 ],
             });
-            let resp = curl_post_json(&url, &[], &body, 60)?;
+            let resp = call(&url, &[], Some(&body), 60, scratch)?;
             let reply = resp
                 .pointer("/message/content")
                 .and_then(|v| v.as_str())
@@ -449,7 +415,7 @@ pub fn chat(data_dir: &Path, req: AiChatRequest) -> Result<AiChatResponse, Strin
                 "contents": [{ "role": "user", "parts": parts }],
             });
             let headers = vec![format!("x-goog-api-key: {}", cfg.gemini_key.trim())];
-            let resp = curl_post_json(&url, &headers, &body, 45)?;
+            let resp = call(&url, &headers, Some(&body), 45, scratch)?;
             let reply = resp
                 .pointer("/candidates/0/content/parts/0/text")
                 .and_then(|v| v.as_str())
@@ -472,7 +438,7 @@ pub fn chat(data_dir: &Path, req: AiChatRequest) -> Result<AiChatResponse, Strin
                 )
             } else {
                 if cfg.custom_url.trim().is_empty() || cfg.custom_model.trim().is_empty() {
-                    return Err("Udfyld Custom URL og model i Indstillinger → AI".to_string());
+                    return Err("Udfyld adresse og model for den egne AI under Indstillinger → AI.".to_string());
                 }
                 let base = cfg.custom_url.trim_end_matches('/');
                 let endpoint = if base.ends_with("/chat/completions") {
@@ -503,7 +469,7 @@ pub fn chat(data_dir: &Path, req: AiChatRequest) -> Result<AiChatResponse, Strin
             if !key.is_empty() {
                 headers.push(format!("Authorization: Bearer {key}"));
             }
-            let resp = curl_post_json(&url, &headers, &body, 45)?;
+            let resp = call(&url, &headers, Some(&body), 45, scratch)?;
             let reply = resp
                 .pointer("/choices/0/message/content")
                 .and_then(|v| v.as_str())
@@ -514,6 +480,75 @@ pub fn chat(data_dir: &Path, req: AiChatRequest) -> Result<AiChatResponse, Strin
                 model,
             })
         }
-        other => Err(format!("Ukendt AI-udbyder: {other}")),
+        other => Err(format!("Ukendt AI-udbyder: {other}.")),
+    }
+}
+
+pub async fn get_config(State(app): State<App>) -> Result<Json<AiPublicConfig>, ApiError> {
+    blocking(move || Ok(Json(to_public(&load_config(&app.0.store))))).await
+}
+
+pub async fn save_config(
+    State(app): State<App>,
+    Json(update): Json<AiConfigUpdate>,
+) -> Result<Json<AiPublicConfig>, ApiError> {
+    blocking(move || {
+        let _guard = app.0.store.lock();
+        let mut cfg: AiStoredConfig = app
+            .0
+            .store
+            .load_locked(FILE, "AI-opsætningen")
+            .unwrap_or_default();
+        apply_update(&mut cfg, update).map_err(invalid)?;
+        app.0.store.save_locked(FILE, &cfg).map_err(storage)?;
+        Ok(Json(to_public(&cfg)))
+    })
+    .await
+}
+
+pub async fn models(State(app): State<App>) -> Result<Json<AiModelsResponse>, ApiError> {
+    blocking(move || Ok(Json(list_models(&app.0.store, &app.0.data)))).await
+}
+
+pub async fn ask(
+    State(app): State<App>,
+    Json(request): Json<AiChatRequest>,
+) -> Result<Json<AiChatResponse>, ApiError> {
+    blocking(move || {
+        chat(&app.0.store, &app.0.data, request)
+            .map(Json)
+            .map_err(|message| error(StatusCode::BAD_GATEWAY, message))
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn update(json: &str) -> AiConfigUpdate {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn the_key_only_follows_the_address_it_was_saved_for() {
+        let mut cfg = AiStoredConfig::default();
+        apply_update(
+            &mut cfg,
+            update(r#"{"custom_url":"https://a.example/v1/","custom_key":"hemmelig"}"#),
+        )
+        .unwrap();
+        apply_update(&mut cfg, update(r#"{"custom_url":"https://a.example/v1"}"#)).unwrap();
+        assert_eq!(cfg.custom_key, "hemmelig");
+        apply_update(&mut cfg, update(r#"{"custom_url":"http://ond.example/v1"}"#)).unwrap();
+        assert_eq!(cfg.custom_key, "");
+        for bad in [
+            r#"{"custom_url":"file:///etc/passwd#"}"#,
+            r#"{"custom_url":"-o/tmp/x"}"#,
+            r#"{"ollama_url":""}"#,
+            r#"{"gemini_model":"../x?key="}"#,
+        ] {
+            assert!(apply_update(&mut cfg, update(bad)).is_err(), "{bad}");
+        }
     }
 }

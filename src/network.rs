@@ -1,6 +1,22 @@
+//! Netværksopsætning via NetworkManager, med tilbagerulning hvis ingen kan nå
+//! Pi'en bagefter.
+
+use crate::{
+    App,
+    web::{ApiError, Json, blocking, error, invalid, storage},
+};
+use axum::{extract::State, http::StatusCode};
 use serde::{Deserialize, Serialize};
-use std::net::Ipv4Addr;
-use std::process::Command;
+use std::{
+    net::{IpAddr, Ipv4Addr},
+    process::Command,
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
+    time::{Duration, Instant},
+};
+
+const PENDING: &str = "network-pending.json";
+const CONFIRM_WITHIN: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug, Serialize)]
 pub struct NetworkInfo {
@@ -16,7 +32,7 @@ pub struct NetworkInfo {
     pub hostname: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct NetworkUpdate {
     pub method: String, // "auto" | "manual"
     #[serde(default)]
@@ -37,19 +53,10 @@ fn run_nmcli(args: &[&str]) -> Result<String, String> {
     let out = Command::new("nmcli")
         .args(args)
         .output()
-        .map_err(|e| format!("Kunne ikke køre nmcli: {e}"))?;
+        .map_err(|_| "Netværket kan ikke styres på denne Pi (NetworkManager mangler).".to_string())?;
     if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        let msg = if err.is_empty() {
-            String::from_utf8_lossy(&out.stdout).trim().to_string()
-        } else {
-            err
-        };
-        return Err(if msg.is_empty() {
-            "nmcli returnerede fejl".to_string()
-        } else {
-            msg
-        });
+        eprintln!("nmcli: {}", String::from_utf8_lossy(&out.stderr).trim());
+        return Err("Netværket kunne ikke læses eller ændres på Pi’en.".into());
     }
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
@@ -184,38 +191,61 @@ pub fn read_network() -> NetworkInfo {
     }
 }
 
+/// Afviser adresser, som ville gøre Pi'en umulig at nå på hjemmenettet.
+pub fn check_addresses(req: &NetworkUpdate) -> Result<(), String> {
+    match req.method.as_str() {
+        "auto" => return Ok(()),
+        "manual" => {}
+        _ => return Err("Vælg automatisk eller fast IP-adresse.".into()),
+    }
+    let parse = |text: &str, what: &str| {
+        text.trim()
+            .parse::<Ipv4Addr>()
+            .map_err(|_| format!("{what} »{}« er ikke en gyldig adresse.", text.trim()))
+    };
+    let ip = parse(&req.ip, "IP-adressen")?;
+    if !(8..=30).contains(&req.prefix) {
+        return Err("Netmasken skal være mellem 8 og 30 (typisk 24).".into());
+    }
+    let mask = u32::MAX << (32 - req.prefix);
+    let network = u32::from(ip) & mask;
+    let usable = |address: Ipv4Addr| {
+        let value = u32::from(address);
+        value != network && value != network | !mask
+    };
+    if !(ip.is_private() || ip.is_link_local()) {
+        return Err(
+            "Vælg en adresse på hjemmenettet, fx 192.168.x.x eller 10.x.x.x.".into(),
+        );
+    }
+    if !usable(ip) {
+        return Err("Adressen er selve nettet eller fællesadressen. Vælg en anden.".into());
+    }
+    if !req.gateway.trim().is_empty() {
+        let gateway = parse(&req.gateway, "Routerens adresse")?;
+        if u32::from(gateway) & mask != network || gateway == ip || !usable(gateway) {
+            return Err(
+                "Routerens adresse skal ligge i samme net som Pi’en og være en anden end Pi’ens."
+                    .into(),
+            );
+        }
+    }
+    for server in req.dns.iter().filter(|s| !s.trim().is_empty()) {
+        let address = parse(server, "DNS-adressen")?;
+        if address.is_unspecified() || address.is_broadcast() || address.is_multicast() {
+            return Err(format!("DNS-adressen »{address}« kan ikke bruges."));
+        }
+    }
+    Ok(())
+}
+
 pub fn validate_update(req: &NetworkUpdate) -> Result<String, String> {
+    check_addresses(req)?;
     let (connection, _) = active_connection()?;
     if !check_can_modify() {
-        return Err("Kerfbound mangler NetworkManager-rettigheder (Polkit) til at ændre netværket.".to_string());
+        return Err("Kerfbound har ikke lov til at ændre netværket på denne Pi.".into());
     }
-    match req.method.as_str() {
-        "auto" => Ok(connection),
-        "manual" => {
-            req.ip
-                .trim()
-                .parse::<Ipv4Addr>()
-                .map_err(|_| "Ugyldig IPv4-adresse.".to_string())?;
-            if !(8..=30).contains(&req.prefix) {
-                return Err("Subnet-præfiks skal være mellem 8 og 30 (typisk 24).".to_string());
-            }
-            if !req.gateway.trim().is_empty() {
-                req.gateway
-                    .trim()
-                    .parse::<Ipv4Addr>()
-                    .map_err(|_| "Ugyldig gateway-adresse.".to_string())?;
-            }
-            for d in &req.dns {
-                let t = d.trim();
-                if !t.is_empty() {
-                    t.parse::<Ipv4Addr>()
-                        .map_err(|_| format!("Ugyldig DNS-adresse: {t}"))?;
-                }
-            }
-            Ok(connection)
-        }
-        _ => Err("Tilstand skal være 'auto' (DHCP) eller 'manual' (Fast IP).".to_string()),
-    }
+    Ok(connection)
 }
 
 pub fn apply_update(connection: &str, req: &NetworkUpdate) -> Result<(), String> {
@@ -259,4 +289,189 @@ pub fn apply_update(connection: &str, req: &NetworkUpdate) -> Result<(), String>
     }
     run_nmcli(&["con", "up", connection])?;
     Ok(())
+}
+
+/// Holder øje med, om nogen når Pi'en efter en ændring.
+#[derive(Default)]
+pub struct Rollback {
+    busy: AtomicBool,
+    waiting: AtomicBool,
+    confirmed: AtomicBool,
+}
+
+impl Rollback {
+    /// Enhver forespørgsel udefra efter ændringen viser, at Pi'en kan nås.
+    pub fn seen(&self, peer: IpAddr) {
+        if !peer.is_loopback() && self.waiting.load(Ordering::Acquire) {
+            self.confirmed.store(true, Ordering::Release);
+        }
+    }
+
+    fn wait(&self, limit: Duration) -> bool {
+        self.confirmed.store(false, Ordering::Release);
+        self.waiting.store(true, Ordering::Release);
+        let until = Instant::now() + limit;
+        while Instant::now() < until && !self.confirmed.load(Ordering::Acquire) {
+            thread::sleep(Duration::from_millis(200));
+        }
+        self.waiting.store(false, Ordering::Release);
+        self.confirmed.load(Ordering::Acquire)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Previous {
+    connection: String,
+    settings: NetworkUpdate,
+}
+
+/// Venter på bekræftelse og sætter ellers den gamle opsætning tilbage.
+fn supervise(app: &App, previous: Previous) {
+    if !app.0.network.wait(CONFIRM_WITHIN) {
+        match apply_update(&previous.connection, &previous.settings) {
+            Ok(()) => app.0.store.warn(
+                "Ingen forbandt til Pi’en inden 60 sekunder efter netværksændringen, så den gamle opsætning er sat tilbage."
+                    .into(),
+            ),
+            Err(failure) => app.0.store.warn(format!(
+                "Den gamle netværksopsætning kunne ikke sættes tilbage: {failure}"
+            )),
+        }
+    }
+    let _ = app.0.store.remove(PENDING);
+    app.0.network.busy.store(false, Ordering::Release);
+}
+
+/// Blev Pi'en genstartet før bekræftelsen, ventes der igen.
+pub fn resume(app: &App) {
+    let Some(previous) = app.0.store.load::<Previous>(PENDING, "Netværksændringen") else {
+        return;
+    };
+    app.0.network.busy.store(true, Ordering::Release);
+    let app = app.clone();
+    thread::spawn(move || supervise(&app, previous));
+}
+
+pub async fn info() -> Result<Json<NetworkInfo>, ApiError> {
+    blocking(|| Ok(Json(read_network()))).await
+}
+
+#[derive(Serialize)]
+pub struct Applied {
+    ok: bool,
+    method: String,
+    target_url: Option<String>,
+    fallback_url: String,
+    revert_after_s: u64,
+}
+
+pub async fn change(
+    State(app): State<App>,
+    Json(req): Json<NetworkUpdate>,
+) -> Result<Json<Applied>, ApiError> {
+    blocking(move || {
+        if app.queue().sending() || app.0.laser.busy() {
+            return Err(error(
+                StatusCode::CONFLICT,
+                "Vent, til maskinen er færdig, før netværket ændres.",
+            ));
+        }
+        let connection = validate_update(&req).map_err(invalid)?;
+        let current = read_network();
+        let manual = current.method == "manual";
+        let previous = Previous {
+            connection: connection.clone(),
+            settings: NetworkUpdate {
+                method: if manual { "manual" } else { "auto" }.into(),
+                ip: if manual { current.ip } else { String::new() },
+                prefix: current.prefix,
+                gateway: if manual { current.gateway } else { String::new() },
+                dns: if manual { current.dns } else { Vec::new() },
+            },
+        };
+        if app.0.network.busy.swap(true, Ordering::AcqRel) {
+            return Err(error(
+                StatusCode::CONFLICT,
+                "En netværksændring er allerede i gang. Vent et minut.",
+            ));
+        }
+        if let Err(failure) = app.0.store.save(PENDING, &previous) {
+            app.0.network.busy.store(false, Ordering::Release);
+            return Err(storage(failure));
+        }
+        let port = app.0.http_port;
+        let host = std::fs::read_to_string("/etc/hostname")
+            .map(|s| s.trim().to_ascii_lowercase())
+            .unwrap_or_else(|_| "megacut".into());
+        let reply = Applied {
+            ok: true,
+            method: req.method.clone(),
+            target_url: (req.method == "manual")
+                .then(|| format!("http://{}:{port}/", req.ip.trim())),
+            fallback_url: format!("http://{host}.local:{port}/"),
+            revert_after_s: CONFIRM_WITHIN.as_secs(),
+        };
+        thread::spawn(move || {
+            // Svaret skal nå frem, før forbindelsen skiftes.
+            thread::sleep(Duration::from_millis(450));
+            if let Err(failure) = apply_update(&connection, &req) {
+                app.0
+                    .store
+                    .warn(format!("Netværksændringen mislykkedes. {failure}"));
+                let _ = apply_update(&previous.connection, &previous.settings);
+                let _ = app.0.store.remove(PENDING);
+                app.0.network.busy.store(false, Ordering::Release);
+                return;
+            }
+            supervise(&app, previous);
+        });
+        Ok(Json(reply))
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manual(ip: &str, gateway: &str) -> Result<(), String> {
+        check_addresses(&NetworkUpdate {
+            method: "manual".into(),
+            ip: ip.into(),
+            prefix: 24,
+            gateway: gateway.into(),
+            dns: vec!["1.1.1.1".into()],
+        })
+    }
+
+    #[test]
+    fn addresses_that_would_lock_the_user_out_are_refused() {
+        assert!(manual("192.168.1.50", "192.168.1.1").is_ok());
+        assert!(manual("10.0.0.20", "").is_ok());
+        for (ip, gateway) in [
+            ("8.8.8.8", ""),
+            ("127.0.0.1", ""),
+            ("10.0.0.255", ""),
+            ("10.0.0.0", ""),
+            ("10.0.0.5", "192.168.55.1"),
+            ("10.0.0.5", "10.0.0.5"),
+            ("ikke", ""),
+        ] {
+            assert!(manual(ip, gateway).is_err(), "{ip} {gateway}");
+        }
+    }
+
+    #[test]
+    fn only_requests_from_outside_confirm_a_change() {
+        let rollback = std::sync::Arc::new(Rollback::default());
+        assert!(!rollback.wait(Duration::from_millis(300)));
+        let other = rollback.clone();
+        let visitor = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            other.seen("127.0.0.1".parse().unwrap());
+            other.seen("192.168.1.7".parse().unwrap());
+        });
+        assert!(rollback.wait(Duration::from_secs(5)));
+        visitor.join().unwrap();
+    }
 }

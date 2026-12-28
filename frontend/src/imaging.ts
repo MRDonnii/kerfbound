@@ -1,3 +1,4 @@
+// Billeder: gråtoner og dithering (rene funktioner, kører også i en Web Worker) samt indlæsning i browseren.
 import { DitherMode, ImageShape, Point } from './types';
 
 export interface DitherOptions {
@@ -39,139 +40,184 @@ export function loadImageAsync(dataUrl: string): Promise<HTMLImageElement> {
   });
 }
 
-// Compute 0..255 darkness map (0 = white/off, 255 = black/full power)
-export function ditherToGrayscaleGrid(
-  img: HTMLImageElement,
-  cols: number,
-  rows: number,
-  opts: DitherOptions
-): Uint8Array {
-  const off = document.createElement('canvas');
-  off.width = cols;
-  off.height = rows;
-  const ctx = off.getContext('2d')!;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, cols, rows);
-  ctx.drawImage(img, 0, 0, cols, rows);
-  const data = ctx.getImageData(0, 0, cols, rows).data;
+/** RGBA-punkter, fx fra canvas.getImageData. */
+export interface PixelBuffer {
+  width: number;
+  height: number;
+  data: Uint8ClampedArray;
+}
 
-  const buf = new Float32Array(cols * rows);
-  const contrastFactor = (259 * (opts.contrast + 255)) / (255 * (259 - opts.contrast));
-  const invGamma = 1 / Math.max(0.1, opts.gamma || 1);
+export interface ImagePlacement {
+  /** Det drejede billedes ydre mål på tegnefladen. */
+  minX: number;
+  minY: number;
+  cols: number;
+  rows: number;
+  stepX: number;
+  stepY: number;
+}
 
-  for (let i = 0; i < cols * rows; i++) {
-    const r = data[i * 4];
-    const g = data[i * 4 + 1];
-    const b = data[i * 4 + 2];
-    const a = data[i * 4 + 3] / 255;
-    // Composite over white
-    const lum = (0.299 * r + 0.587 * g + 0.114 * b) * a + 255 * (1 - a);
-    let v = lum + opts.brightness;
-    v = contrastFactor * (v - 128) + 128;
-    v = Math.max(0, Math.min(255, v));
+/** Gitteret, et (drejet) billede rastreres i: vandrette linjer i bordets retning. */
+export function placeImage(shape: ImageShape, stepX: number, stepY: number): ImagePlacement {
+  const rad = (shape.rotation * Math.PI) / 180;
+  const c = Math.abs(Math.cos(rad)), s = Math.abs(Math.sin(rad));
+  const w = shape.width * c + shape.height * s;
+  const h = shape.width * s + shape.height * c;
+  const cols = Math.max(1, Math.round(w / stepX));
+  const rows = Math.max(1, Math.round(h / stepY));
+  return {
+    minX: shape.x + shape.width / 2 - w / 2,
+    minY: shape.y + shape.height / 2 - h / 2,
+    cols,
+    rows,
+    stepX: w / cols,
+    stepY: h / rows,
+  };
+}
+
+/**
+ * Regner billedet om til »mørke« 0..255 (255 = fuld effekt), én linje ad gangen, med drejning,
+ * spejling og dithering. Gennemsigtige punkter er altid 0, også når billedet vendes negativt.
+ */
+export function ditherImage(
+  shape: ImageShape,
+  pixels: PixelBuffer,
+  place: ImagePlacement,
+  row: (index: number, darkness: Uint8Array) => void
+): void {
+  const { cols, rows } = place;
+  const { data, width: sw, height: sh } = pixels;
+  const rad = (shape.rotation * Math.PI) / 180;
+  const cos = Math.cos(rad), sin = Math.sin(rad);
+  const cx = shape.x + shape.width / 2, cy = shape.y + shape.height / 2;
+  const contrast = (259 * (shape.contrast + 255)) / (255 * (259 - shape.contrast));
+  const invGamma = 1 / Math.max(0.1, shape.gamma || 1);
+  const tone = new Uint8ClampedArray(256);
+  for (let lum = 0; lum < 256; lum++) {
+    let v = Math.max(0, Math.min(255, contrast * (lum + shape.brightness - 128) + 128));
     v = Math.pow(v / 255, invGamma) * 255;
-    if (opts.invert) v = 255 - v;
-    buf[i] = v;
+    tone[lum] = shape.invert ? 255 - v : v;
   }
 
-  const out = new Uint8Array(cols * rows);
-  if (opts.dither === 'grayscale') {
-    for (let i = 0; i < buf.length; i++) {
-      out[i] = Math.round(255 - Math.max(0, Math.min(255, buf[i])));
-    }
-    return out;
-  }
+  const kernel = KERNELS[shape.dither];
+  // Lysheden for den aktuelle linje og de to næste, som fejlen spredes til.
+  const buf = [new Float32Array(cols), new Float32Array(cols), new Float32Array(cols)];
+  const clear = [new Uint8Array(cols), new Uint8Array(cols), new Uint8Array(cols)];
 
-  if (opts.dither === 'threshold') {
-    const th = opts.threshold;
-    for (let i = 0; i < buf.length; i++) {
-      out[i] = buf[i] < th ? 255 : 0;
-    }
-    return out;
-  }
-
-  if (opts.dither === 'halftone') {
-    // 4x4 Bayer ordered halftone matrix (crisp retro/newsprint engraving look)
-    const bayer = [
-      [0, 8, 2, 10],
-      [12, 4, 14, 6],
-      [3, 11, 1, 9],
-      [15, 7, 13, 5],
-    ];
-    for (let y = 0; y < rows; y++) {
-      for (let x = 0; x < cols; x++) {
-        const idx = y * cols + x;
-        const threshold = ((bayer[y & 3][x & 3] + 0.5) / 16) * 255;
-        out[idx] = buf[idx] < threshold ? 255 : 0;
+  const load = (y: number, into: number) => {
+    const py = place.minY + (y + 0.5) * place.stepY - cy;
+    for (let x = 0; x < cols; x++) {
+      const px = place.minX + (x + 0.5) * place.stepX - cx;
+      let u = (px * cos + py * sin) / shape.width + 0.5;
+      let v = (py * cos - px * sin) / shape.height + 0.5;
+      let alpha = 0;
+      let lum = 0;
+      if (u >= 0 && u < 1 && v >= 0 && v < 1) {
+        if (shape.flipX) u = 1 - u;
+        if (shape.flipY) v = 1 - v;
+        const fx = Math.max(0, Math.min(sw - 1, u * sw - 0.5));
+        const fy = Math.max(0, Math.min(sh - 1, v * sh - 0.5));
+        const x0 = fx | 0, y0 = fy | 0;
+        const x1 = Math.min(sw - 1, x0 + 1), y1 = Math.min(sh - 1, y0 + 1);
+        const tx = fx - x0, ty = fy - y0;
+        const add = (ix: number, iy: number, w: number) => {
+          const i = (iy * sw + ix) * 4;
+          const a = (data[i + 3] / 255) * w;
+          alpha += a;
+          lum += (0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]) * a;
+        };
+        add(x0, y0, (1 - tx) * (1 - ty));
+        add(x1, y0, tx * (1 - ty));
+        add(x0, y1, (1 - tx) * ty);
+        add(x1, y1, tx * ty);
       }
+      const transparent = alpha < 0.5;
+      clear[into][x] = transparent ? 1 : 0;
+      // Delvis gennemsigtighed svækker mørket; hvidt (255) er »ingen laser«.
+      buf[into][x] = transparent ? 255 : 255 - (255 - tone[Math.round(lum / alpha)]) * Math.min(1, alpha);
     }
-    return out;
-  }
-
-  // Error diffusion kernels (LightBurn standard algorithms)
-  const kernels: Record<string, { div: number; taps: [number, number, number][] }> = {
-    floyd: {
-      div: 16,
-      taps: [
-        [1, 0, 7],
-        [-1, 1, 3],
-        [0, 1, 5],
-        [1, 1, 1],
-      ],
-    },
-    jarvis: {
-      div: 48,
-      taps: [
-        [1, 0, 7], [2, 0, 5],
-        [-2, 1, 3], [-1, 1, 5], [0, 1, 7], [1, 1, 5], [2, 1, 3],
-        [-2, 2, 1], [-1, 2, 3], [0, 2, 5], [1, 2, 3], [2, 2, 1],
-      ],
-    },
-    stucki: {
-      div: 42,
-      taps: [
-        [1, 0, 8], [2, 0, 4],
-        [-2, 1, 2], [-1, 1, 4], [0, 1, 8], [1, 1, 4], [2, 1, 2],
-        [-2, 2, 1], [-1, 2, 2], [0, 2, 4], [1, 2, 2], [2, 2, 1],
-      ],
-    },
-    atkinson: {
-      div: 8,
-      taps: [
-        [1, 0, 1], [2, 0, 1],
-        [-1, 1, 1], [0, 1, 1], [1, 1, 1],
-        [0, 2, 1],
-      ],
-    },
   };
 
-  const kernel = kernels[opts.dither] || kernels.jarvis;
+  for (let i = 0; i < 3; i++) if (i < rows) load(i, i);
+  const out = new Uint8Array(cols);
   for (let y = 0; y < rows; y++) {
+    const line = buf[0], empty = clear[0];
     const rtl = y % 2 === 1;
     for (let xi = 0; xi < cols; xi++) {
       const x = rtl ? cols - 1 - xi : xi;
-      const idx = y * cols + x;
-      const oldVal = buf[idx];
-      const newVal = oldVal < 128 ? 0 : 255;
-      out[idx] = newVal === 0 ? 255 : 0; // darkness
-      const err = (oldVal - newVal) / kernel.div;
-      for (const [dx, dy, w] of kernel.taps) {
-        const nx = x + (rtl ? -dx : dx);
-        const ny = y + dy;
-        if (nx >= 0 && nx < cols && ny >= 0 && ny < rows) {
-          buf[ny * cols + nx] += err * w;
+      if (empty[x]) out[x] = 0;
+      else if (shape.dither === 'grayscale') out[x] = Math.round(255 - line[x]);
+      else if (shape.dither === 'threshold') out[x] = line[x] < shape.threshold ? 255 : 0;
+      else if (shape.dither === 'halftone') out[x] = line[x] < ((BAYER[y & 3][x & 3] + 0.5) / 16) * 255 ? 255 : 0;
+      else {
+        const value = line[x] < 128 ? 0 : 255;
+        out[x] = 255 - value;
+        const err = (line[x] - value) / kernel!.div;
+        for (const [dx, dy, w] of kernel!.taps) {
+          const nx = x + (rtl ? -dx : dx);
+          if (nx >= 0 && nx < cols && y + dy < rows) buf[dy][nx] += err * w;
         }
       }
     }
+    row(y, out);
+    buf.push(buf.shift()!);
+    clear.push(clear.shift()!);
+    if (y + 3 < rows) load(y + 3, 2);
   }
-  return out;
 }
 
-// Render dithered preview onto an offscreen canvas for CadCanvas
+const BAYER = [
+  [0, 8, 2, 10],
+  [12, 4, 14, 6],
+  [3, 11, 1, 9],
+  [15, 7, 13, 5],
+];
+
+const KERNELS: Partial<Record<DitherMode, { div: number; taps: [number, number, number][] }>> = {
+  floyd: { div: 16, taps: [[1, 0, 7], [-1, 1, 3], [0, 1, 5], [1, 1, 1]] },
+  jarvis: {
+    div: 48,
+    taps: [
+      [1, 0, 7], [2, 0, 5],
+      [-2, 1, 3], [-1, 1, 5], [0, 1, 7], [1, 1, 5], [2, 1, 3],
+      [-2, 2, 1], [-1, 2, 3], [0, 2, 5], [1, 2, 3], [2, 2, 1],
+    ],
+  },
+  stucki: {
+    div: 42,
+    taps: [
+      [1, 0, 8], [2, 0, 4],
+      [-2, 1, 2], [-1, 1, 4], [0, 1, 8], [1, 1, 4], [2, 1, 2],
+      [-2, 2, 1], [-1, 2, 2], [0, 2, 4], [1, 2, 2], [2, 2, 1],
+    ],
+  },
+  atkinson: { div: 8, taps: [[1, 0, 1], [2, 0, 1], [-1, 1, 1], [0, 1, 1], [1, 1, 1], [0, 2, 1]] },
+};
+
+/** Henter billedets punkter i den opløsning, jobbet skal bruge (aldrig større end originalen). */
+export async function loadImagePixels(dataUrl: string, width: number, height: number): Promise<PixelBuffer> {
+  const img = await loadImageAsync(dataUrl);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.min(4096, img.naturalWidth, Math.round(width)));
+  canvas.height = Math.max(1, Math.min(4096, img.naturalHeight, Math.round(height)));
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  return { width: canvas.width, height: canvas.height, data };
+}
+
+// Skærmbilledet på tegnefladen: spejling er med, drejningen lægger tegnefladen selv på.
 const ditherPreviewCache = new Map<string, HTMLCanvasElement>();
+const imageIds = new Map<string, number>();
 
 export function getDitheredPreviewCanvas(shape: ImageShape, onReady?: () => void): HTMLCanvasElement | null {
-  const key = `${shape.id}|${shape.dither}|${shape.contrast}|${shape.brightness}|${shape.gamma}|${shape.invert}|${shape.threshold}`;
+  let imageId = imageIds.get(shape.dataUrl);
+  if (imageId === undefined) imageIds.set(shape.dataUrl, (imageId = imageIds.size));
+  const key = [
+    imageId, shape.width / shape.height, shape.dither, shape.contrast, shape.brightness,
+    shape.gamma, shape.invert, shape.threshold, shape.flipX, shape.flipY,
+  ].join('|');
   const cached = ditherPreviewCache.get(key);
   if (cached) return cached;
 
@@ -179,24 +225,28 @@ export function getDitheredPreviewCanvas(shape: ImageShape, onReady?: () => void
   if (!img) return null;
 
   const maxDim = 260;
-  const aspect = img.naturalWidth / Math.max(1, img.naturalHeight);
+  const aspect = shape.width / Math.max(0.01, shape.height);
   const cols = aspect >= 1 ? maxDim : Math.max(20, Math.round(maxDim * aspect));
   const rows = aspect >= 1 ? Math.max(20, Math.round(maxDim / aspect)) : maxDim;
+  const source = document.createElement('canvas');
+  source.width = cols;
+  source.height = rows;
+  const sctx = source.getContext('2d', { willReadFrequently: true })!;
+  sctx.drawImage(img, 0, 0, cols, rows);
+  const pixels = { width: cols, height: rows, data: sctx.getImageData(0, 0, cols, rows).data };
 
-  const grid = ditherToGrayscaleGrid(img, cols, rows, shape);
   const c = document.createElement('canvas');
   c.width = cols;
   c.height = rows;
   const ctx = c.getContext('2d')!;
   const imgData = ctx.createImageData(cols, rows);
-  for (let i = 0; i < grid.length; i++) {
-    const dark = grid[i];
-    // Render dark pixels as bright warm laser-preview ink on dark bed, or crisp white-on-transparent
-    imgData.data[i * 4] = 248;
-    imgData.data[i * 4 + 1] = 250;
-    imgData.data[i * 4 + 2] = 252;
-    imgData.data[i * 4 + 3] = dark;
-  }
+  const upright = { ...shape, rotation: 0 };
+  ditherImage(upright, pixels, placeImage(upright, shape.width / cols, shape.height / rows), (y, dark) => {
+    for (let x = 0; x < dark.length && x < cols; x++) {
+      const i = (y * cols + x) * 4;
+      imgData.data.set([248, 250, 252, dark[x]], i);
+    }
+  });
   ctx.putImageData(imgData, 0, 0);
 
   if (ditherPreviewCache.size > 24) ditherPreviewCache.clear();
@@ -204,178 +254,41 @@ export function getDitheredPreviewCanvas(shape: ImageShape, onReady?: () => void
   return c;
 }
 
-// Douglas-Peucker simplification
-function simplifyPoints(pts: Point[], eps: number): Point[] {
-  if (pts.length <= 2) return pts;
-  let maxDist = 0;
-  let idx = 0;
-  const a = pts[0];
-  const b = pts[pts.length - 1];
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const lenSq = dx * dx + dy * dy;
-  for (let i = 1; i < pts.length - 1; i++) {
-    const p = pts[i];
-    const dist =
-      lenSq === 0
-        ? Math.hypot(p.x - a.x, p.y - a.y)
-        : Math.abs(dy * p.x - dx * p.y + b.x * a.y - b.y * a.x) / Math.sqrt(lenSq);
-    if (dist > maxDist) {
-      maxDist = dist;
-      idx = i;
-    }
-  }
-  if (maxDist > eps) {
-    const left = simplifyPoints(pts.slice(0, idx + 1), eps);
-    const right = simplifyPoints(pts.slice(idx), eps);
-    return [...left.slice(0, -1), ...right];
-  }
-  return [a, b];
-}
-
-// Marching Squares Image Trace -> vector contours in mm
-export function traceImageToContours(
-  img: HTMLImageElement,
-  originX: number,
-  originY: number,
-  widthMm: number,
-  heightMm: number,
-  threshold: number,
-  invert: boolean,
-  smoothness: number
-): Point[][] {
-  const maxRes = 220;
-  const aspect = img.naturalWidth / Math.max(1, img.naturalHeight);
-  const w = aspect >= 1 ? maxRes : Math.max(24, Math.round(maxRes * aspect));
-  const h = aspect >= 1 ? Math.max(24, Math.round(maxRes / aspect)) : maxRes;
-
-  const off = document.createElement('canvas');
-  off.width = w;
-  off.height = h;
-  const ctx = off.getContext('2d')!;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, w, h);
-  ctx.drawImage(img, 0, 0, w, h);
-  const data = ctx.getImageData(0, 0, w, h).data;
-
-  const mask = new Uint8Array(w * h);
-  for (let i = 0; i < w * h; i++) {
-    const lum = 0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2];
-    const inside = invert ? lum > threshold : lum < threshold;
-    mask[i] = inside ? 1 : 0;
-  }
-
-  // Collect boundary segments via Marching Squares
-  type Seg = [Point, Point];
-  const segs: Seg[] = [];
-  const at = (x: number, y: number) => (x >= 0 && x < w && y >= 0 && y < h ? mask[y * w + x] : 0);
-
-  for (let y = 0; y < h - 1; y++) {
-    for (let x = 0; x < w - 1; x++) {
-      const code =
-        (at(x, y) << 3) |
-        (at(x + 1, y) << 2) |
-        (at(x + 1, y + 1) << 1) |
-        at(x, y + 1);
-      if (code === 0 || code === 15) continue;
-      const top: Point = { x: x + 0.5, y };
-      const right: Point = { x: x + 1, y: y + 0.5 };
-      const bottom: Point = { x: x + 0.5, y: y + 1 };
-      const left: Point = { x, y: y + 0.5 };
-
-      const push = (a: Point, b: Point) => segs.push([a, b]);
-      switch (code) {
-        case 1: case 14: push(left, bottom); break;
-        case 2: case 13: push(bottom, right); break;
-        case 3: case 12: push(left, right); break;
-        case 4: case 11: push(top, right); break;
-        case 5: push(left, top); push(bottom, right); break;
-        case 6: case 9: push(top, bottom); break;
-        case 7: case 8: push(left, top); break;
-        case 10: push(top, right); push(left, bottom); break;
-      }
-    }
-  }
-
-  // Stitch segments into polylines
-  const keyOf = (p: Point) => `${Math.round(p.x * 2)},${Math.round(p.y * 2)}`;
-  const adj = new Map<string, number[]>();
-  segs.forEach((s, idx) => {
-    for (const p of s) {
-      const k = keyOf(p);
-      const list = adj.get(k);
-      if (list) list.push(idx);
-      else adj.set(k, [idx]);
-    }
-  });
-
-  const used = new Uint8Array(segs.length);
-  const contours: Point[][] = [];
-
-  for (let i = 0; i < segs.length; i++) {
-    if (used[i]) continue;
-    used[i] = 1;
-    const chain: Point[] = [segs[i][0], segs[i][1]];
-    let extended = true;
-    while (extended) {
-      extended = false;
-      const tail = chain[chain.length - 1];
-      const candidates = adj.get(keyOf(tail)) || [];
-      for (const cIdx of candidates) {
-        if (used[cIdx]) continue;
-        used[cIdx] = 1;
-        const [p0, p1] = segs[cIdx];
-        if (keyOf(p0) === keyOf(tail)) chain.push(p1);
-        else chain.push(p0);
-        extended = true;
-        break;
-      }
-    }
-    if (chain.length >= 6) {
-      const mmPts = chain.map((p) => ({
-        x: originX + (p.x / (w - 1)) * widthMm,
-        y: originY + (p.y / (h - 1)) * heightMm,
-      }));
-      const simplified = simplifyPoints(mmPts, Math.max(0.1, smoothness));
-      if (simplified.length >= 3) contours.push(simplified);
-    }
-  }
-
-  return contours;
-}
-
-// Image Masking: clips an ImageShape to the exact closed contour of a vector mask shape
+/**
+ * Klipper billedet efter en lukket figur (med huller). Uden for figuren bliver det gennemsigtigt,
+ * så der ikke kommer laser dér.
+ */
 export async function maskImageWithPolylines(
   image: ImageShape,
   maskPolys: { points: Point[]; closed: boolean }[]
 ): Promise<string> {
   const img = await loadImageAsync(image.dataUrl);
-  const w = Math.min(1200, Math.max(200, img.naturalWidth));
-  const h = Math.min(1200, Math.max(200, img.naturalHeight));
+  const w = Math.min(4096, img.naturalWidth);
+  const h = Math.min(4096, img.naturalHeight);
   const off = document.createElement('canvas');
   off.width = w;
   off.height = h;
   const ctx = off.getContext('2d')!;
 
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, w, h);
-
-  ctx.save();
+  // Figuren regnes tilbage til billedets egne punkter (uden drejning og spejling).
+  const rad = (image.rotation * Math.PI) / 180;
+  const cos = Math.cos(rad), sin = Math.sin(rad);
+  const cx = image.x + image.width / 2, cy = image.y + image.height / 2;
   ctx.beginPath();
   for (const poly of maskPolys) {
     if (poly.points.length < 3) continue;
     poly.points.forEach((p, idx) => {
-      const px = ((p.x - image.x) / Math.max(0.01, image.width)) * w;
-      const py = ((p.y - image.y) / Math.max(0.01, image.height)) * h;
-      if (idx === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
+      let u = ((p.x - cx) * cos + (p.y - cy) * sin) / Math.max(0.01, image.width) + 0.5;
+      let v = ((p.y - cy) * cos - (p.x - cx) * sin) / Math.max(0.01, image.height) + 0.5;
+      if (image.flipX) u = 1 - u;
+      if (image.flipY) v = 1 - v;
+      if (idx === 0) ctx.moveTo(u * w, v * h);
+      else ctx.lineTo(u * w, v * h);
     });
     ctx.closePath();
   }
-  ctx.clip();
+  ctx.clip('evenodd');
   ctx.drawImage(img, 0, 0, w, h);
-  ctx.restore();
-
   return off.toDataURL('image/png');
 }
 

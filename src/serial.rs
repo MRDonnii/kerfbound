@@ -13,6 +13,8 @@ pub struct Port {
     file: File,
     original: libc::termios,
     original_dtr: bool,
+    knife_down: bool,
+    partial: bool,
 }
 
 impl Port {
@@ -32,6 +34,8 @@ impl Port {
             file,
             original,
             original_dtr: lines & libc::TIOCM_DTR != 0,
+            knife_down: false,
+            partial: false,
         };
         let mut mode = original;
         unsafe { libc::cfmakeraw(&mut mode) };
@@ -41,14 +45,15 @@ impl Port {
         check(unsafe { libc::cfsetispeed(&mut mode, libc::B9600) })?;
         check(unsafe { libc::cfsetospeed(&mut mode, libc::B9600) })?;
         check(unsafe { libc::tcsetattr(fd, libc::TCSANOW, &mode) })?;
-        set_dtr(fd, false)?;
+        set_dtr(port.file.as_raw_fd(), false)?;
         Ok(port)
     }
 
     pub fn send(&mut self, command: &Command, cancelled: &impl Fn() -> bool) -> io::Result<()> {
+        self.knife_down |= command.bytes.starts_with("PD");
         self.write(&command.bytes, cancelled)?;
-        let seconds = command.distance / 30.0 + command.bytes.len() as f64 / 960.0 + 0.015;
-        let until = Instant::now() + Duration::from_secs_f64(seconds);
+        self.knife_down = command.bytes.starts_with("PD");
+        let until = Instant::now() + Duration::from_secs_f64(command.seconds());
         loop {
             let remaining = until.saturating_duration_since(Instant::now());
             if cancelled() {
@@ -62,7 +67,11 @@ impl Port {
     }
 
     pub fn lift(&mut self) {
-        let _ = self.write("PU;", &|| false);
+        // En afbrudt kommando afsluttes først, så den ikke smelter sammen med PU.
+        let lift = if self.partial { ";PU;" } else { "PU;" };
+        if self.write(lift, &|| false).is_ok() {
+            self.knife_down = false;
+        }
         thread::sleep(Duration::from_millis(35));
     }
 
@@ -71,7 +80,9 @@ impl Port {
         let limit = Instant::now() + Duration::from_secs(3);
         let mut remaining = bytes.as_bytes();
         while !remaining.is_empty() {
-            if cancelled() {
+            // Er kommandoen påbegyndt, sendes den færdig; en halv koordinat kan
+            // sende kniven et forkert sted hen.
+            if remaining.len() == bytes.len() && cancelled() {
                 return Err(stopped());
             }
             if Instant::now() >= limit {
@@ -105,7 +116,10 @@ impl Port {
             }
             match self.file.write(remaining) {
                 Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
-                Ok(written) => remaining = &remaining[written..],
+                Ok(written) => {
+                    remaining = &remaining[written..];
+                    self.partial = !remaining.is_empty();
+                }
                 Err(error)
                     if matches!(
                         error.kind(),
@@ -120,6 +134,9 @@ impl Port {
 
 impl Drop for Port {
     fn drop(&mut self) {
+        if self.knife_down {
+            self.lift();
+        }
         let fd = self.file.as_raw_fd();
         unsafe {
             libc::tcsetattr(fd, libc::TCSANOW, &self.original);
@@ -155,4 +172,31 @@ fn set_dtr(fd: libc::c_int, enabled: bool) -> io::Result<()> {
         libc::TIOCMBIC
     };
     check(unsafe { libc::ioctl(fd, operation, &line) })
+}
+
+#[derive(serde::Serialize)]
+pub struct PortInfo {
+    path: String,
+    target: Option<String>,
+}
+
+pub async fn list_ports() -> crate::web::Json<Vec<PortInfo>> {
+    let mut ports = Vec::new();
+    for dir in ["/dev/serial/by-id", "/dev"] {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            if dir == "/dev" && !name.starts_with("ttyUSB") && !name.starts_with("ttyACM") {
+                continue;
+            }
+            ports.push(PortInfo {
+                target: std::fs::read_link(&path)
+                    .ok()
+                    .map(|t| t.to_string_lossy().to_string()),
+                path: path.to_string_lossy().to_string(),
+            });
+        }
+    }
+    ports.sort_by(|a, b| a.path.cmp(&b.path));
+    crate::web::Json(ports)
 }

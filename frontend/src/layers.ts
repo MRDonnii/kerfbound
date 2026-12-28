@@ -1,4 +1,4 @@
-import { LayerConfig, MaterialPreset, VinylConfig, LaserJobOptions } from './types';
+import { CadShape, LayerConfig, MaterialPreset, VinylConfig, LaserJobOptions } from './types';
 
 const PALETTE_COLORS: string[] = [
   '#f8fafc', // C00 Hvid/Sort (kontrast på mørk baggrund)
@@ -33,40 +33,67 @@ const PALETTE_COLORS: string[] = [
   '#fde047', // C29 Citron
 ];
 
+const CUT = 0;
+const ENGRAVE = 1;
+const MARK = 2;
+const IMAGE = 3;
+
+const NAMED_LAYERS: Record<number, Partial<LayerConfig>> = {
+  [CUT]: { name: 'Gennemskæring', mode: 'line', speed: 350, power: 85, airAssist: true, order: 90 },
+  [ENGRAVE]: { name: 'Gravering', mode: 'fill', speed: 3000, power: 35, order: 0 },
+  [MARK]: { name: 'Markering', order: 2 },
+  [IMAGE]: { name: 'Billede', mode: 'image', speed: 3000, power: 45, minPower: 0, lineInterval: 0.12, order: 1 },
+};
+
+/** Nye figurer af denne slags må ikke lande på skærelaget. */
+export function defaultLayerFor(
+  kind: CadShape['kind'] | 'qr' | 'barcode',
+  layers: Record<number, LayerConfig> = createDefaultLayers()
+): number {
+  const wanted = kind === 'image' ? IMAGE : kind === 'text' || kind === 'qr' || kind === 'barcode' ? ENGRAVE : CUT;
+  if (wanted === CUT) return CUT;
+  const mode = wanted === IMAGE ? 'image' : 'fill';
+  const fits = (l?: LayerConfig) => Boolean(l && l.output && !l.isTool && l.mode === mode);
+  if (fits(layers[wanted])) return wanted;
+  return Object.values(layers).find(fits)?.id ?? ENGRAVE;
+}
+
 export function createDefaultLayers(): Record<number, LayerConfig> {
   const layers: Record<number, LayerConfig> = {};
   for (let i = 0; i < PALETTE_COLORS.length; i++) {
     const code = `C${String(i).padStart(2, '0')}`;
-    const isFill = i === 1 || i === 4 || i === 7;
+    const isFill = i === 4 || i === 7;
     layers[i] = {
       id: i,
       code,
-      name: i === 0 ? 'Gennemskæring' : i === 1 ? 'Gravering' : i === 2 ? 'Markering' : `Lag ${code}`,
+      name: `Lag ${code}`,
       color: PALETTE_COLORS[i],
-      order: i === 1 ? 0 : i === 0 ? 1 : i,
+      order: i,
       mode: isFill ? 'fill' : 'line',
-      speed: i === 0 ? 350 : isFill ? 3000 : 1200,
-      power: i === 0 ? 85 : isFill ? 35 : 30,
+      speed: isFill ? 3000 : 1200,
+      power: isFill ? 35 : 30,
       minPower: 10,
       passes: 1,
       zStep: 0,
       lineInterval: 0.15,
       fillAngle: 0,
-      overscan: 3,
+      overscan: 5,
       kerf: 0,
-      airAssist: i === 0,
+      airAssist: false,
       output: true,
       show: true,
       tabsEnabled: false,
       tabSpacing: 40,
       tabSize: 1.0,
+      tabCount: 2,
+      ...NAMED_LAYERS[i],
     };
   }
   // LightBurn T1 / T2 Tool Layers (never output to laser)
   layers[30] = {
     id: 30,
     code: 'T1',
-    name: 'Hjælpelag T1 (ingen output)',
+    name: 'Hjælpelag T1 (skæres ikke)',
     color: '#fb923c',
     isTool: true,
     order: 98,
@@ -90,7 +117,7 @@ export function createDefaultLayers(): Record<number, LayerConfig> {
   layers[31] = {
     id: 31,
     code: 'T2',
-    name: 'Hjælpelag T2 (ingen output)',
+    name: 'Hjælpelag T2 (skæres ikke)',
     color: '#38bdf8',
     isTool: true,
     order: 99,
@@ -127,6 +154,7 @@ export const DEFAULT_VINYL_CONFIG: VinylConfig = {
   insideFirst: true,
   returnToOrigin: true,
   mirrorX: false,
+  bladeOffset: 0.25,
 };
 
 export const DEFAULT_LASER_OPTIONS: LaserJobOptions = {
@@ -156,7 +184,7 @@ export const DEFAULT_MATERIALS: MaterialPreset[] = [
     id: 'birch-3mm-engrave',
     material: 'Birkekrydsfiner',
     thickness: '3 mm',
-    operation: 'Mørk gravering (Fill)',
+    operation: 'Mørk gravering',
     mode: 'fill',
     speed: 3500,
     power: 45,
@@ -166,7 +194,7 @@ export const DEFAULT_MATERIALS: MaterialPreset[] = [
   },
   {
     id: 'acrylic-3mm-cut',
-    material: 'Sort Akryl (PMMA)',
+    material: 'Sort akryl',
     thickness: '3 mm',
     operation: 'Skæring',
     mode: 'line',
@@ -228,7 +256,7 @@ export const DEFAULT_MATERIALS: MaterialPreset[] = [
     id: 'birch-6mm-cut',
     material: 'Birkekrydsfiner',
     thickness: '6 mm',
-    operation: 'Gennemskæring (2 pass)',
+    operation: 'Gennemskæring (2 gange)',
     mode: 'line',
     speed: 220,
     power: 95,
@@ -322,8 +350,8 @@ export const DEFAULT_MATERIALS: MaterialPreset[] = [
   },
   {
     id: 'kraft-paper-cut',
-    material: 'Kraftpapir / Karton',
-    thickness: '0.5 mm',
+    material: 'Karton',
+    thickness: '0,5 mm',
     operation: 'Skæring',
     mode: 'line',
     speed: 2200,
@@ -334,9 +362,9 @@ export const DEFAULT_MATERIALS: MaterialPreset[] = [
   },
   {
     id: 'denim-engrave',
-    material: 'Denim / Jeans',
+    material: 'Denim',
     thickness: '1 mm',
-    operation: 'Blegning (gravering)',
+    operation: 'Lys gravering',
     mode: 'fill',
     speed: 4500,
     power: 18,

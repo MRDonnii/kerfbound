@@ -264,7 +264,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     whatItDoes:
       'Styrer NetworkManager på Raspberry Pi’en direkte, så du sikkert kan skifte mellem automatisk DHCP og en fast statisk IPv4-adresse.',
     steps: [
-      'Klik på Netværk-knappen i topbaren (viser fx "DHCP · 10.0.0.145").',
+      'Klik på Mere → Netværk i topbaren.',
       'Vælg "DHCP (Automatisk)" eller "Fast IP (Statisk)".',
       'Ved Fast IP er nuværende IP, subnet (/24), gateway og DNS forudfyldt — ret kun det du ønsker.',
       'Klik "Gem og anvend netværk". Efter et par sekunder kan du klikke på linket til den nye IP eller bruge http://megacut.local:8080/.',

@@ -53,7 +53,7 @@ export interface JobHistoryEntry {
   name: string;
   timestamp: number;
   durationSec: number;
-  status: 'done' | 'stopped' | 'queued';
+  status: 'done' | 'stopped' | 'queued' | 'error';
 }
 
 export interface NotifyConfig {
@@ -139,6 +139,11 @@ export interface TextShape extends BaseShape {
   fontSize: number; // mm height
   fontFamily: string;
   letterSpacing: number;
+  bold?: boolean;
+  italic?: boolean;
+  align?: 'left' | 'center' | 'right';
+  lineHeight?: number; // faktor, std 1.2
+  mirrored?: boolean; // spejlvendt om tekstens egen lodrette midte
 }
 
 export interface ImageShape extends BaseShape {
@@ -157,6 +162,8 @@ export interface ImageShape extends BaseShape {
   gamma: number; // 0.2..3.0
   invert: boolean;
   threshold: number; // 0..255
+  flipX?: boolean;
+  flipY?: boolean;
 }
 
 export type CadShape =
@@ -204,6 +211,7 @@ export interface LayerConfig {
   tabsEnabled: boolean;
   tabSpacing: number; // mm
   tabSize: number; // mm
+  tabCount?: number; // mindste antal broer pr. lukket kontur (std 2)
   leadIn?: number; // mm
   subLayers?: SubLayerOp[];
 }
@@ -226,6 +234,8 @@ export interface VinylConfig {
   weedingVertical?: boolean;
   foilPricePerSqm?: number;
   rollLengthCm?: number;
+  colorFilter?: number | null; // kun dette lag/farve skæres; null = alle
+  tileOverlap?: number; // mm overlap ved bane-deling
 }
 
 export interface ParkedVinylJob {
@@ -245,9 +255,6 @@ export interface LaserJobOptions {
   useM4: boolean;
   returnToOrigin: boolean;
   cutSelectedOnly?: boolean;
-  rotaryEnabled?: boolean;
-  rotaryRollerMm?: number;
-  rotaryObjectMm?: number;
 }
 
 export interface MaterialPreset {
@@ -277,21 +284,49 @@ export interface LaserProfile {
   read_at: number;
 }
 
+export type LaserJobKind = 'job' | 'frame' | 'test' | 'homing' | 'fire';
+
+/** Altid til stede i GET /api/laser, også mens et job kører. */
+export interface LaserJobState {
+  active: boolean;
+  kind: LaserJobKind | null;
+  name: string;
+  stopping: boolean;
+  paused: boolean;
+  completed: number;
+  total: number;
+  progress: number; // 0..1 efter bevægelsernes længde/tid
+  elapsed_s: number;
+  remaining_s: number | null;
+  trail: [number, number][];
+  /** Resultatet af det seneste afsluttede arbejde. seq stiger med 1 for hvert. */
+  last: { seq: number; kind: LaserJobKind; name: string; status: 'done' | 'stopped' | 'error'; message: string; finished_at: number; duration_s: number } | null;
+  /** Sekunder til fokus-prikken slukker af sig selv. null når den er slukket. */
+  fire_off_in_s: number | null;
+}
+
+export type JobOriginMode = 'machine' | 'work' | 'current';
+
+export interface RunGcodeRequest {
+  gcode: string;
+  name: string;
+  kind: 'job' | 'frame' | 'test';
+  /** machine: G-koden er i bordets mm. work/current: G-kodens (0,0) er jobbets ankerpunkt. */
+  origin: JobOriginMode;
+  /** Kun til lasere uden homing ($22=0): brugeren har bekræftet, at hovedet står rigtigt. */
+  unhomed_ok?: boolean;
+  estimate_s?: number;
+}
+
 export interface LaserView {
   connected: boolean;
+  job: LaserJobState;
   homed: boolean;
   port: string;
   position: LaserPosition | null;
+  /** Det gemte nulpunkt i bordets mm (y opad). null, når det ikke er kendt. */
+  work_offset?: [number, number] | null;
   profile: LaserProfile | null;
-  frame_running?: boolean;
-  frame_live?: {
-    position: [number, number, number] | null;
-    completed: number;
-    total: number;
-    powered: boolean;
-    job: boolean;
-    trail: [number, number][];
-  };
 }
 
 export interface VinylJob {

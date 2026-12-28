@@ -1,10 +1,19 @@
+use crate::laser::lock;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::io::{self, Write};
 use std::process::{Command, Stdio};
-use std::{thread, time::Duration};
+use std::sync::Mutex;
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
+
+/// En aflæsning af relæerne bruges igen i så lang tid.
+const FRESH: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
 pub struct Setup {
     pub exhaust: Option<Relay>,
     pub air: Option<Relay>,
@@ -25,64 +34,126 @@ pub enum Relay {
     },
 }
 
-#[derive(Clone, Copy, Default, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    Exhaust,
+    Air,
+}
+
+impl Tool {
+    pub fn named(name: &str) -> Option<Self> {
+        match name {
+            "exhaust" => Some(Self::Exhaust),
+            "air" => Some(Self::Air),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Exhaust => "Udsugningen",
+            Self::Air => "Luften",
+        }
+    }
+}
+
+#[derive(Clone, Default, Serialize)]
 pub struct RelayStatus {
     pub configured: bool,
+    /// `null`, når relæet ikke har svaret, og tilstanden derfor er ukendt.
     pub on: Option<bool>,
+    pub error: Option<String>,
 }
 
 #[derive(Default)]
+struct State {
+    setup: Setup,
+    status: [RelayStatus; 2],
+    read_at: Option<Instant>,
+}
+
+/// Relæerne til luft og udsugning. Netværkskald sker uden at holde låsen, så ingen venter på dem.
+#[derive(Default)]
 pub struct Tools {
-    pub setup: Setup,
-    pub exhaust: RelayStatus,
-    pub air: RelayStatus,
+    state: Mutex<State>,
 }
 
 impl Tools {
-    pub fn from_setup(setup: Setup) -> Self {
-        Self {
-            exhaust: RelayStatus {
-                configured: setup.exhaust.is_some(),
-                on: None,
-            },
-            air: RelayStatus {
-                configured: setup.air.is_some(),
-                on: None,
-            },
-            setup,
+    pub fn new(setup: Setup) -> Self {
+        let tools = Self::default();
+        tools.replace(setup);
+        tools
+    }
+
+    pub fn setup(&self) -> Setup {
+        lock(&self.state).setup.clone()
+    }
+
+    pub fn replace(&self, setup: Setup) {
+        let status = [&setup.exhaust, &setup.air].map(|relay| RelayStatus {
+            configured: relay.is_some(),
+            ..RelayStatus::default()
+        });
+        *lock(&self.state) = State { setup, status, read_at: None };
+    }
+
+    pub fn status(&self) -> [RelayStatus; 2] {
+        lock(&self.state).status.clone()
+    }
+
+    fn relay(&self, tool: Tool) -> Option<Relay> {
+        let state = lock(&self.state);
+        match tool {
+            Tool::Exhaust => state.setup.exhaust.clone(),
+            Tool::Air => state.setup.air.clone(),
         }
     }
 
-    pub fn refresh(&mut self) {
-        for (relay, state) in [
-            (&self.setup.exhaust, &mut self.exhaust),
-            (&self.setup.air, &mut self.air),
-        ] {
-            state.on = relay.as_ref().and_then(|relay| relay.get().ok());
-        }
+    pub fn configured(&self, tool: Tool) -> bool {
+        self.relay(tool).is_some()
     }
 
-    pub fn set(&mut self, name: &str, on: bool) -> io::Result<()> {
-        let (relay, status) = match name {
-            "exhaust" => (&self.setup.exhaust, &mut self.exhaust),
-            "air" => (&self.setup.air, &mut self.air),
-            _ => return Err(invalid("Ukendt relæudgang.")),
-        };
-        let relay = relay
-            .as_ref()
-            .ok_or_else(|| invalid("Udgangen er ikke konfigureret."))?;
-        status.on = None;
-        relay.set(on)?;
-        for _ in 0..3 {
-            if let Ok(actual) = relay.get() {
-                status.on = Some(actual);
-                if actual == on {
-                    return Ok(());
+    fn store(&self, tool: Tool, result: &io::Result<bool>) {
+        let status = &mut lock(&self.state).status[tool as usize];
+        status.on = result.as_ref().ok().copied();
+        status.error = result.as_ref().err().map(io::Error::to_string);
+    }
+
+    /// Spørger begge relæer på samme tid, hvis det er lidt siden sidst.
+    pub fn refresh(&self) {
+        {
+            let mut state = lock(&self.state);
+            if state.read_at.is_some_and(|t| t.elapsed() < FRESH) {
+                return;
+            }
+            state.read_at = Some(Instant::now());
+        }
+        thread::scope(|scope| {
+            for tool in [Tool::Exhaust, Tool::Air] {
+                if let Some(relay) = self.relay(tool) {
+                    scope.spawn(move || self.store(tool, &relay.get()));
                 }
             }
-            thread::sleep(Duration::from_millis(250));
-        }
-        Err(invalid("Relæet bekræftede ikke den ønskede tilstand."))
+        });
+    }
+
+    /// Skifter relæet og lader det selv bekræfte. Kan det ikke, er tilstanden ukendt.
+    pub fn set(&self, tool: Tool, on: bool) -> io::Result<()> {
+        let relay = self
+            .relay(tool)
+            .ok_or_else(|| invalid(format!("{} er ikke sat op. Det gøres under Indstillinger.", tool.label())))?;
+        let result = (|| {
+            relay.set(on)?;
+            for _ in 0..3 {
+                if relay.get()? == on {
+                    return Ok(on);
+                }
+                thread::sleep(Duration::from_millis(250));
+            }
+            Err(invalid("Relæet fik besked, men skiftede ikke."))
+        })();
+        self.store(tool, &result);
+        result.map(|_| ())
     }
 }
 
@@ -101,7 +172,7 @@ impl Relay {
                 value
                     .pointer("/result/output")
                     .and_then(Value::as_bool)
-                    .ok_or_else(|| invalid("Shelly gav intet brugbart statussvar."))
+                    .ok_or_else(|| invalid("Shelly-relæet gav et svar, der ikke kunne læses. Tjek kanalen."))
             }
             Self::HomeAssistant { url, entity, token } => {
                 validate_entity(entity)?;
@@ -109,7 +180,7 @@ impl Relay {
                 match value["state"].as_str() {
                     Some("on") => Ok(true),
                     Some("off") => Ok(false),
-                    _ => Err(invalid("Home Assistant meldte ukendt relæstatus.")),
+                    _ => Err(invalid("Home Assistant kender ikke relæets tilstand. Er det tændt og på nettet?")),
                 }
             }
         }
@@ -127,7 +198,7 @@ impl Relay {
                     })),
                 )?;
                 if !value.get("result").is_some() || !value.get("error").is_none() {
-                    return Err(invalid("Shelly afviste relækommandoen."));
+                    return Err(invalid("Shelly-relæet afviste at skifte. Tjek kanalen."));
                 }
             }
             Self::HomeAssistant { url, entity, token } => {
@@ -150,11 +221,7 @@ impl Relay {
 }
 
 fn request(url: &str, path: &str, token: Option<&str>, body: Option<Value>) -> io::Result<Value> {
-    if !url.starts_with("http://") && !url.starts_with("https://") {
-        return Err(invalid(
-            "Relæadressen skal begynde med http:// eller https://.",
-        ));
-    }
+    crate::curl::check_url(url).map_err(invalid)?;
     let mut command = Command::new("curl");
     command
         .args([
@@ -187,31 +254,31 @@ fn request(url: &str, path: &str, token: Option<&str>, body: Option<Value>) -> i
     }
     let mut process = command
         .spawn()
-        .map_err(|_| invalid("Kunne ikke kontakte relæet."))?;
+        .map_err(|_| invalid("Relæet kunne ikke kontaktes. Tjek adressen."))?;
     if let Some(token) = token {
         if token.bytes().any(|byte| matches!(byte, b'\r' | b'\n')) {
             let _ = process.kill();
             let _ = process.wait();
-            return Err(invalid("Home Assistant-tokenet har ugyldigt format."));
+            return Err(invalid("Nøglen til Home Assistant har et forkert format. Kopiér den igen."));
         }
-        if let Some(mut stdin) = process.stdin.take() {
-            if writeln!(stdin, "Authorization: Bearer {token}").is_err() {
-                let _ = process.kill();
-                let _ = process.wait();
-                return Err(invalid("Kunne ikke sende Home Assistant-forespørgslen."));
-            }
+        if let Some(mut stdin) = process.stdin.take()
+            && writeln!(stdin, "Authorization: Bearer {token}").is_err()
+        {
+            let _ = process.kill();
+            let _ = process.wait();
+            return Err(invalid("Home Assistant kunne ikke kontaktes."));
         }
     }
     let reply = process.wait_with_output()?;
     if !reply.status.success() {
         return Err(invalid(
-            "Relæet kunne ikke kontaktes eller afviste forespørgslen.",
+            "Relæet svarer ikke. Tjek adressen, og at det er tændt og på nettet.",
         ));
     }
-    serde_json::from_slice(&reply.stdout).map_err(|_| invalid("Relæet gav et ugyldigt svar."))
+    serde_json::from_slice(&reply.stdout).map_err(|_| invalid("Relæet gav et svar, der ikke kunne læses. Tjek adressen."))
 }
 
-fn validate_entity(entity: &str) -> io::Result<()> {
+pub fn validate_entity(entity: &str) -> io::Result<()> {
     if let Some(name) = entity.strip_prefix("switch.")
         && !name.is_empty()
         && name
@@ -221,7 +288,7 @@ fn validate_entity(entity: &str) -> io::Result<()> {
         Ok(())
     } else {
         Err(invalid(
-            "Home Assistant-udgangen skal have et switch-entity-ID.",
+            "Navnet fra Home Assistant skal være skrevet som switch.navn med små bogstaver, tal og _.",
         ))
     }
 }

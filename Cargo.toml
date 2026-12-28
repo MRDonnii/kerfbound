@@ -1,17 +1,22 @@
 [package]
 name = "megacut"
-version = "2.0.0-beta.28"
+version = "2.0.0-beta.29"
 edition = "2024"
 
 [dependencies]
 axum = "0.8"
+base64 = "0.23"
+flate2 = "1"
 futures-util = "0.3"
+harfrust = "0.12"
 kurbo = "0.12"
 libc = "0.2"
 rust-embed = "8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "process", "io-util", "time"] }
+sha2 = "0.11"
+skrifa = "0.44"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "process", "io-util", "time", "signal", "sync"] }
 usvg = { version = "0.48", default-features = false, features = ["text", "system-fonts"] }
 
 [profile.release]

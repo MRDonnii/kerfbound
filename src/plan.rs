@@ -2,8 +2,11 @@ use crate::design::{Design, MAX_POINTS};
 use serde::{Deserialize, Serialize};
 
 const UNITS_PER_MM: f64 = 40.0;
+/// Så fint deles knivens sving i et hjørne op.
+const SWIVEL_STEP: f64 = std::f64::consts::PI / 12.0;
 
 #[derive(Clone, Deserialize)]
+#[serde(default)]
 pub struct Settings {
     pub scale: f64,
     pub x: f64,
@@ -15,7 +18,6 @@ pub struct Settings {
     pub spacing: f64,
     pub area_x: f64,
     pub area_y: f64,
-    #[serde(default = "default_machine_width")]
     pub machine_width: f64,
     pub weed: f64,
     pub overcut: f64,
@@ -31,15 +33,70 @@ pub struct Plan {
     pub area_x: f64,
     pub area_y: f64,
     pub return_to_origin: bool,
+    /// Afstanden i mm fra knivholderens midte til spidsen.
+    #[serde(default)]
+    pub blade_offset: f64,
 }
 
-fn default_machine_width() -> f64 {
-    1350.0
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            scale: 1.0,
+            x: 0.0,
+            y: 0.0,
+            rotation: 0,
+            mirror: false,
+            copies: 1,
+            columns: 1,
+            spacing: 5.0,
+            // 0 betyder hele maskinens bredde.
+            area_x: 0.0,
+            area_y: 10_000.0,
+            machine_width: 1350.0,
+            weed: 0.0,
+            overcut: 0.0,
+            inside_first: true,
+            return_to_origin: true,
+        }
+    }
 }
 
 pub struct Command {
     pub bytes: String,
     pub distance: f64,
+}
+
+impl Command {
+    /// Den tid, maskinen får til kommandoen (30 mm/s ved 9600 baud).
+    pub fn seconds(&self) -> f64 {
+        self.distance / 30.0 + self.bytes.len() as f64 / 960.0 + 0.015
+    }
+}
+
+#[derive(Serialize)]
+pub struct Summary {
+    pub hpgl: String,
+    pub seconds: f64,
+    pub travel_mm: f64,
+    pub cut_mm: f64,
+}
+
+impl Summary {
+    pub fn of(commands: &[Command]) -> Self {
+        let length = |motion: &str| {
+            commands
+                .iter()
+                .filter(|command| command.bytes.starts_with(motion))
+                .map(|command| command.distance)
+                .sum::<f64>()
+        };
+        Self {
+            hpgl: commands.iter().map(|c| c.bytes.as_str()).collect(),
+            seconds: commands.iter().map(Command::seconds).sum(),
+            travel_mm: length("PU"),
+            cut_mm: length("PD"),
+        }
+    }
 }
 
 impl Plan {
@@ -57,7 +114,7 @@ impl Plan {
             (settings.overcut, 2.0, "Overskæring"),
         ] {
             if !(0.0..=max).contains(&value) {
-                return Err(format!("{label} er uden for det tilladte interval."));
+                return Err(format!("{label} skal være mellem 0 og {max}."));
             }
         }
         if settings.scale <= 0.0
@@ -171,6 +228,7 @@ impl Plan {
             area_x: settings.area_x,
             area_y: settings.area_y,
             return_to_origin: settings.return_to_origin,
+            blade_offset: 0.0,
         })
     }
 
@@ -196,7 +254,7 @@ impl Plan {
             distance: 0.0,
         }];
         let mut position = [0.0, 0.0];
-        for path in &self.paths {
+        for path in &self.holder_paths(dry) {
             for (index, &point) in path.iter().enumerate() {
                 let quantized = point.map(|axis| (axis * UNITS_PER_MM).round() as i32);
                 let actual = quantized.map(|axis| f64::from(axis) / UNITS_PER_MM);
@@ -224,6 +282,76 @@ impl Plan {
         });
         commands
     }
+
+    /// Knivholderens baner. Når der skæres, kompenseres for at kniven slæber.
+    fn holder_paths(&self, dry: bool) -> Vec<Vec<[f64; 2]>> {
+        if dry || self.blade_offset <= 0.0 {
+            return self.paths.clone();
+        }
+        let mut heading = [1.0, 0.0];
+        let mut paths: Vec<_> = self
+            .paths
+            .iter()
+            .map(|path| trail(path, self.blade_offset, &mut heading))
+            .collect();
+        // Holderen må ikke køre bag nulpunktet; så flyttes hele jobbet de få tiendedele.
+        for axis in 0..2 {
+            let lowest = paths
+                .iter()
+                .flatten()
+                .map(|point| point[axis])
+                .fold(0.0, f64::min);
+            if lowest < 0.0 {
+                paths
+                    .iter_mut()
+                    .flatten()
+                    .for_each(|point| point[axis] -= lowest);
+            }
+        }
+        paths
+    }
+}
+
+/// Kniven slæber efter holderen. Holderen køres derfor `offset` foran spidsen, og
+/// i hjørner svinges den i en bue om hjørnet, så spidsen bliver stående, mens den
+/// drejer. `heading` er den retning, kniven peger efter forrige snit.
+fn trail(path: &[[f64; 2]], offset: f64, heading: &mut [f64; 2]) -> Vec<[f64; 2]> {
+    let ahead = |point: [f64; 2], direction: [f64; 2]| {
+        [
+            point[0] + direction[0] * offset,
+            point[1] + direction[1] * offset,
+        ]
+    };
+    let mut holder = Vec::new();
+    for pair in path.windows(2) {
+        let length = distance(pair[0], pair[1]);
+        if length == 0.0 {
+            continue;
+        }
+        let direction = [
+            (pair[1][0] - pair[0][0]) / length,
+            (pair[1][1] - pair[0][1]) / length,
+        ];
+        if holder.is_empty() {
+            holder.push(ahead(pair[0], *heading));
+        }
+        let turn = (heading[0] * direction[1] - heading[1] * direction[0])
+            .atan2(heading[0] * direction[0] + heading[1] * direction[1]);
+        if turn.abs() > 1e-6 {
+            let steps = (turn.abs() / SWIVEL_STEP).ceil() as u32;
+            for step in 1..=steps {
+                let (sin, cos) = (turn * f64::from(step) / f64::from(steps)).sin_cos();
+                let swivel = [
+                    heading[0] * cos - heading[1] * sin,
+                    heading[0] * sin + heading[1] * cos,
+                ];
+                holder.push(ahead(pair[0], swivel));
+            }
+        }
+        holder.push(ahead(pair[1], direction));
+        *heading = direction;
+    }
+    holder
 }
 
 fn area(path: &[[f64; 2]]) -> f64 {
@@ -256,6 +384,7 @@ mod tests {
             area_x: 100.0,
             area_y: 100.0,
             return_to_origin: false,
+            blade_offset: 0.25,
         }
         .into_frame();
         let commands: Vec<String> = plan
@@ -276,5 +405,43 @@ mod tests {
                 "PU0,0;"
             ]
         );
+    }
+
+    fn square(blade_offset: f64) -> Vec<String> {
+        let design = Design {
+            paths: vec![vec![
+                [0.0, 0.0],
+                [10.0, 0.0],
+                [10.0, 10.0],
+                [0.0, 10.0],
+                [0.0, 0.0],
+            ]],
+            width: 10.0,
+            height: 10.0,
+        };
+        let settings = Settings {
+            x: 5.0,
+            y: 5.0,
+            area_x: 100.0,
+            return_to_origin: false,
+            ..Settings::default()
+        };
+        let mut plan = Plan::new(design, settings).unwrap();
+        plan.blade_offset = blade_offset;
+        plan.commands(false).into_iter().map(|c| c.bytes).collect()
+    }
+
+    #[test]
+    fn blade_offset_leads_the_tip_and_swivels_around_corners() {
+        assert_eq!(square(0.0)[1..4], ["PU200,200;", "PD600,200;", "PD600,600;"]);
+        let commands = square(0.25);
+        // Holderen er 0,25 mm (10 enheder) foran spidsen på den første side ...
+        assert_eq!(commands[1..3], ["PU210,200;", "PD610,200;"]);
+        // ... svinger i 15°-skridt om hjørnet (600,200) til 10 enheder over det ...
+        assert_eq!(commands[5], "PD607,207;");
+        assert_eq!(commands[8], "PD600,210;");
+        assert_eq!(commands[9], "PD600,610;");
+        // ... og ender 10 enheder forbi startpunktet, så spidsen lukker figuren.
+        assert_eq!(commands[commands.len() - 2], "PD200,190;");
     }
 }
